@@ -27,7 +27,7 @@ def main():
         return 1
 
     payload = {
-        "model": "sarvam-m",
+        "model": "sarvam-105b-conversations",
         "messages": [{"role": "user", "content": "Hello! Introduce yourself briefly."}],
     }
     request = Request(

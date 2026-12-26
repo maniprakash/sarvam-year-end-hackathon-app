@@ -27,30 +27,87 @@ create table if not exists public.recovery_calls (
 create index if not exists recovery_calls_cart_id_idx
   on public.recovery_calls (cart_id);
 
--- Demo-only policies: the anon key grants public access. Replace with
--- authenticated, tenant-scoped policies before using real customer data.
+-- Only users explicitly added by an administrator can use this shared demo.
+create table if not exists public.authorized_users (
+  user_id uuid primary key references auth.users(id) on delete cascade
+);
+create table if not exists public.recovery_rate_limits (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  window_start timestamptz not null,
+  request_count integer not null
+);
+alter table public.recovery_rate_limits enable row level security;
+alter table public.authorized_users enable row level security;
 alter table public.abandoned_carts enable row level security;
 alter table public.recovery_calls enable row level security;
 
 drop policy if exists "demo carts select" on public.abandoned_carts;
-create policy "demo carts select" on public.abandoned_carts
-  for select to anon, authenticated using (true);
 drop policy if exists "demo carts update" on public.abandoned_carts;
-create policy "demo carts update" on public.abandoned_carts
-  for update to anon, authenticated using (true) with check (true);
 drop policy if exists "demo calls select" on public.recovery_calls;
-create policy "demo calls select" on public.recovery_calls
-  for select to anon, authenticated using (true);
 drop policy if exists "demo calls insert" on public.recovery_calls;
-create policy "demo calls insert" on public.recovery_calls
-  for insert to anon, authenticated with check (true);
 drop policy if exists "demo calls update" on public.recovery_calls;
-create policy "demo calls update" on public.recovery_calls
-  for update to anon, authenticated using (true) with check (true);
 
-grant usage on schema public to anon, authenticated;
-grant select, update on public.abandoned_carts to anon, authenticated;
-grant select, insert, update on public.recovery_calls to anon, authenticated;
+revoke all on public.authorized_users, public.abandoned_carts, public.recovery_calls from anon;
+revoke all on public.authorized_users from authenticated;
+revoke all on public.recovery_rate_limits from public, anon, authenticated;
+grant usage on schema public to authenticated;
+grant select on public.authorized_users to authenticated;
+grant select, update on public.abandoned_carts to authenticated;
+grant select, insert, update on public.recovery_calls to authenticated;
+
+drop policy if exists "read own authorization" on public.authorized_users;
+create policy "read own authorization" on public.authorized_users
+  for select to authenticated using (user_id = (select auth.uid()));
+
+drop policy if exists "authorized carts select" on public.abandoned_carts;
+create policy "authorized carts select" on public.abandoned_carts for select to authenticated
+  using (exists (select 1 from public.authorized_users where user_id = (select auth.uid())));
+drop policy if exists "authorized carts update" on public.abandoned_carts;
+create policy "authorized carts update" on public.abandoned_carts for update to authenticated
+  using (exists (select 1 from public.authorized_users where user_id = (select auth.uid())))
+  with check (exists (select 1 from public.authorized_users where user_id = (select auth.uid())));
+drop policy if exists "authorized calls select" on public.recovery_calls;
+create policy "authorized calls select" on public.recovery_calls for select to authenticated
+  using (exists (select 1 from public.authorized_users where user_id = (select auth.uid())));
+drop policy if exists "authorized calls insert" on public.recovery_calls;
+create policy "authorized calls insert" on public.recovery_calls for insert to authenticated
+  with check (exists (select 1 from public.authorized_users where user_id = (select auth.uid())));
+drop policy if exists "authorized calls update" on public.recovery_calls;
+create policy "authorized calls update" on public.recovery_calls for update to authenticated
+  using (exists (select 1 from public.authorized_users where user_id = (select auth.uid())))
+  with check (exists (select 1 from public.authorized_users where user_id = (select auth.uid())));
+
+-- A server-side per-account limit applies across all Vercel instances.
+create or replace function public.consume_recovery_rate_limit()
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  current_user_id uuid := auth.uid();
+  current_count integer;
+begin
+  if current_user_id is null or not exists (
+    select 1 from public.authorized_users where user_id = current_user_id
+  ) then
+    return false;
+  end if;
+  insert into public.recovery_rate_limits (user_id, window_start, request_count)
+  values (current_user_id, now(), 1)
+  on conflict (user_id) do update
+  set window_start = case
+        when public.recovery_rate_limits.window_start <= now() - interval '1 minute'
+        then now() else public.recovery_rate_limits.window_start end,
+      request_count = case
+        when public.recovery_rate_limits.window_start <= now() - interval '1 minute'
+        then 1 else public.recovery_rate_limits.request_count + 1 end
+  returning request_count into current_count;
+  return current_count <= 10;
+end;
+$$;
+revoke all on function public.consume_recovery_rate_limit() from public, anon;
+grant execute on function public.consume_recovery_rate_limit() to authenticated;
 
 -- Persist each turn and its cart status together in a single transaction.
 create or replace function public.save_recovery_turn(
@@ -94,8 +151,9 @@ end;
 $$;
 
 revoke all on function public.save_recovery_turn(uuid, uuid, jsonb, text, text, text) from public;
+revoke execute on function public.save_recovery_turn(uuid, uuid, jsonb, text, text, text) from anon;
 grant execute on function public.save_recovery_turn(uuid, uuid, jsonb, text, text, text)
-  to anon, authenticated;
+  to authenticated;
 
 insert into public.abandoned_carts
   (id, customer_name, phone, preferred_language, items, cart_total, status)

@@ -1,9 +1,12 @@
 import { generateRecoveryReply, speechToText, textToSpeech } from "@/lib/sarvam";
-import { getSupabase } from "@/lib/supabase";
+import { authorize } from "@/lib/auth";
 import type { AbandonedCart, TranscriptMessage } from "@/lib/types";
 
+export const maxDuration = 240;
+
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const maxAudioBytes = 5 * 1024 * 1024;
+const maxAudioBytes = 3 * 1024 * 1024;
+const maxRequestBytes = 4_000_000;
 
 function isHistory(value: unknown): value is TranscriptMessage[] {
   return Array.isArray(value) && value.length <= 60 && value.every(
@@ -15,8 +18,17 @@ function isHistory(value: unknown): value is TranscriptMessage[] {
 }
 
 export async function POST(request: Request) {
-  if (Number(request.headers.get("content-length")) > maxAudioBytes + 100_000) {
-    return Response.json({ error: "Recording is too large." }, { status: 413 });
+  let auth;
+  try {
+    auth = await authorize(request);
+  } catch (error) {
+    console.error("Could not verify dashboard access:", error);
+    return Response.json({ error: "Could not verify dashboard access." }, { status: 503 });
+  }
+  if ("error" in auth) return Response.json({ error: auth.error }, { status: auth.status });
+
+  if (Number(request.headers.get("content-length")) > maxRequestBytes) {
+    return Response.json({ error: "Recording is too large. Please record a shorter response." }, { status: 413 });
   }
 
   let cartId: unknown;
@@ -42,12 +54,16 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid request body." }, { status: 400 });
   }
 
+  if (audio instanceof File && audio.size > maxAudioBytes) {
+    return Response.json({ error: "Recording is too large. Please record a shorter response." }, { status: 413 });
+  }
+
   if (
     typeof cartId !== "string" || !uuid.test(cartId) ||
     (callId != null && (typeof callId !== "string" || !uuid.test(callId))) ||
     !isHistory(history) ||
     (userText != null && (typeof userText !== "string" || userText.length > 2500)) ||
-    (audio !== null && (!(audio instanceof File) || audio.size === 0 || audio.size > maxAudioBytes)) ||
+    (audio !== null && (!(audio instanceof File) || audio.size === 0)) ||
     (audio !== null && typeof userText === "string" && userText.trim().length > 0) ||
     (history.length > 0 && !callId) ||
     (callId && !audio && (typeof userText !== "string" || !userText.trim()))
@@ -56,7 +72,15 @@ export async function POST(request: Request) {
   }
 
   try {
-    const supabase = getSupabase();
+    const supabase = auth.supabase;
+    const { data: permitted, error: limitError } = await supabase.rpc("consume_recovery_rate_limit");
+    if (limitError) {
+      console.error("Could not check call rate limit:", limitError.message);
+      return Response.json({ error: "Could not check the call rate limit." }, { status: 503 });
+    }
+    if (permitted !== true) {
+      return Response.json({ error: "Too many call requests. Please try again in a minute." }, { status: 429 });
+    }
     const { data, error: cartError } = await supabase
       .from("abandoned_carts")
       .select("*")
@@ -86,6 +110,9 @@ export async function POST(request: Request) {
     const spokenText = audio instanceof File
       ? await speechToText(audio, cart.preferred_language)
       : typeof userText === "string" ? userText.trim() : "";
+    if (spokenText.length > 2500) {
+      return Response.json({ error: "Your transcribed response is too long. Please try a shorter response." }, { status: 400 });
+    }
     const reply = await generateRecoveryReply(cart, history, spokenText || undefined);
     const audioBase64 = await textToSpeech(reply.reply_text, cart.preferred_language);
     const transcript: TranscriptMessage[] = [

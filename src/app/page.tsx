@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { supabaseBrowser } from "@/lib/supabase-browser";
 import type { AbandonedCart, CallOutcome, TranscriptMessage } from "@/lib/types";
 
 type TurnResult = {
@@ -48,6 +49,63 @@ function Icon({ name, size = 20 }: { name: "spark" | "phone" | "mic" | "send" | 
 }
 
 export default function Home() {
+  const [token, setToken] = useState<string | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [signingIn, setSigningIn] = useState(false);
+
+  useEffect(() => {
+    if (!supabaseBrowser) return;
+    const client = supabaseBrowser;
+    const { data: { subscription } } = client.auth.onAuthStateChange((_event, session) => {
+      setToken(session?.access_token ?? null);
+      setAuthLoading(false);
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  async function signIn(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!supabaseBrowser) return;
+    setSigningIn(true);
+    setAuthError("");
+    try {
+      const { error } = await supabaseBrowser.auth.signInWithPassword({ email, password });
+      if (error) {
+        setAuthError(error.message);
+      } else {
+        setPassword("");
+      }
+    } catch {
+      setAuthError("Could not reach the sign-in service. Please try again.");
+    } finally {
+      setSigningIn(false);
+    }
+  }
+
+  if (!supabaseBrowser) {
+    return <main className="auth-page"><div className="auth-card"><h1>Configuration required</h1><p>Set the Supabase URL and anonymous key for this deployment.</p></div></main>;
+  }
+  if (authLoading) return <main className="auth-page"><div className="auth-card">Checking your session...</div></main>;
+  if (!token) {
+    return <main className="auth-page"><div className="auth-card">
+      <div className="eyebrow muted"><Icon name="spark" size={16} /> CARTVOICE</div>
+      <h1>Welcome back.</h1>
+      <p>Sign in with an authorized account to access your workspace.</p>
+      <form className="auth-form" onSubmit={(event) => void signIn(event)}>
+        <label>Email<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></label>
+        <label>Password<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
+        {authError && <div className="notice error" role="alert">{authError}</div>}
+        <button type="submit" className="auth-submit" disabled={signingIn}>{signingIn ? "Signing in..." : "Sign in"}</button>
+      </form>
+    </div></main>;
+  }
+  return <Dashboard token={token} />;
+}
+
+function Dashboard({ token }: { token: string }) {
   const [carts, setCarts] = useState<AbandonedCart[]>([]);
   const [loadingCarts, setLoadingCarts] = useState(true);
   const [pageError, setPageError] = useState("");
@@ -75,7 +133,7 @@ export default function Home() {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/carts", { signal: controller.signal })
+    fetch("/api/carts", { signal: controller.signal, headers: { Authorization: `Bearer ${token}` } })
       .then(async (response) => {
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "Could not load carts.");
@@ -86,7 +144,7 @@ export default function Home() {
       })
       .finally(() => { if (!controller.signal.aborted) setLoadingCarts(false); });
     return () => controller.abort();
-  }, []);
+  }, [token]);
 
   useEffect(() => {
     transcriptEnd.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -119,7 +177,8 @@ export default function Home() {
     if (input.text) form.append("userText", input.text);
     if (input.audio) form.append("audio", input.audio, "recording");
     try {
-      const response = await fetch("/api/call/turn", { method: "POST", body: form, signal: controller.signal });
+      const response = await fetch("/api/call/turn", { method: "POST", body: form, signal: controller.signal, headers: { Authorization: `Bearer ${token}` } });
+      if (response.status === 413) throw new Error("Recording is too large. Please record a shorter response.");
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Could not complete the call.");
       if (sessionRef.current !== session) return;
@@ -209,6 +268,10 @@ export default function Home() {
           setCallError("No audio was recorded. Please try again.");
           return;
         }
+        if (blob.size > 3 * 1024 * 1024) {
+          setCallError("Recording is too large. Please record a shorter response.");
+          return;
+        }
         void sendTurn(selected, history, callId, { audio: blob }, session);
       };
       recorder.start();
@@ -230,12 +293,18 @@ export default function Home() {
   const recovered = carts.filter((cart) => cart.status === "recovered").length;
   const totalValue = carts.reduce((sum, cart) => sum + Number(cart.cart_total), 0);
 
+  async function signOut() {
+    if (!supabaseBrowser) return;
+    const { error } = await supabaseBrowser.auth.signOut();
+    if (error) setPageError("Could not sign out. Please try again.");
+  }
+
   return (
     <main>
       <header className="topbar">
         <div className="topbar-inner">
           <Link className="brand" href="/" aria-label="CartVoice home"><span className="brand-mark"><Icon name="spark" size={20} /></span><span>cart<span className="brand-accent">voice</span><small>RECOVERY STUDIO</small></span></Link>
-          <div className="topbar-right"><span className="demo-badge"><span /> DEMO WORKSPACE</span><span className="avatar">CV</span></div>
+          <div className="topbar-right"><span className="demo-badge"><span /> DEMO WORKSPACE</span><button className="signout-button" onClick={() => void signOut()}>Sign out</button><span className="avatar">CV</span></div>
         </div>
       </header>
 
@@ -289,7 +358,7 @@ export default function Home() {
             <div ref={transcriptEnd} />
           </div>
           <div className="panel-bottom">
-            {audio && <div className="audio-wrap"><span>ASSISTANT VOICE</span><audio key={history.length} controls autoPlay src={`data:audio/wav;base64,${audio}`}>Your browser does not support audio playback.</audio></div>}
+            {audio && <div className="audio-wrap"><span>ASSISTANT VOICE</span><audio key={history.length} controls autoPlay src={`data:audio/mpeg;base64,${audio}`}>Your browser does not support audio playback.</audio></div>}
             {callError && <div className="notice error" role="alert">{callError}{!callId && <button className="retry" onClick={() => void sendTurn(selected, [], undefined, {}, sessionRef.current)}>Retry</button>}</div>}
             <form className="composer" onSubmit={(event) => { event.preventDefault(); const text = message.trim(); if (text && !busy && !recording) void sendTurn(selected, history, callId, { text }, sessionRef.current); }}>
               <input aria-label="Type your response" placeholder="Type a response..." value={message} onChange={(event) => setMessage(event.target.value)} disabled={busy || recording || !callId} maxLength={2500} />

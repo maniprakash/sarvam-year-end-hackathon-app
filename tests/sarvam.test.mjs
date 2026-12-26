@@ -59,6 +59,7 @@ test("speech synthesis uses a valid model-specific speaker and returns audio", a
     assert.equal(url, "https://api.sarvam.ai/text-to-speech");
     assert.deepEqual(JSON.parse(options.body), {
       text: "Hello", language_code: "hi-IN", model: "bulbul:v4-flash", speaker: "priya_hi_recovery",
+      output_audio_codec: "mp3",
     });
     return Response.json({ audios: ["d2F2"] });
   };
@@ -76,6 +77,12 @@ test("speech transcription sends an audio file and the requested language", asyn
     return Response.json({ transcript: " vanakkam " });
   };
   assert.equal(await speechToText(new Blob(["audio"], { type: "audio/webm" }), "ta-IN"), "vanakkam");
+});
+
+test("speech synthesis rejects audio larger than the response limit", async () => {
+  process.env.SARVAM_API_KEY = "test-key";
+  globalThis.fetch = async () => Response.json({ audios: ["A".repeat(3_000_001)] });
+  await assert.rejects(textToSpeech("Hello", "en-IN"), /generated audio is too large/);
 });
 
 test("upstream errors include their status and message", async () => {

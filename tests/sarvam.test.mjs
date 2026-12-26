@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { generateRecoveryReply, speechToText, textToSpeech } from "../src/lib/sarvam.ts";
+import { generateRecoveryReply, speechToText, textToSpeech, translateText } from "../src/lib/sarvam.ts";
 
 const originalFetch = globalThis.fetch;
 const originalKey = process.env.SARVAM_API_KEY;
@@ -28,6 +28,7 @@ test("chat sends cart, conversation, language, and JSON mode", async () => {
     assert.equal(options.headers["api-subscription-key"], "test-key");
     const body = JSON.parse(options.body);
     assert.equal(body.model, "sarvam-105b-conversations");
+    assert.equal(body.max_tokens, 250);
     assert.deepEqual(body.response_format, { type: "json_object" });
     assert.match(body.messages[0].content, /hi-IN/);
     assert.match(body.messages[0].content, /Kurta/);
@@ -43,6 +44,24 @@ test("chat sends cart, conversation, language, and JSON mode", async () => {
   assert.deepEqual(await generateRecoveryReply(cart, [{ role: "assistant", text: "Hello" }], "Call me later"), {
     reply_text: "Sure", outcome: "callback", discount_offered: "", summary: "Callback requested",
   });
+});
+
+test("Mayura translates item names and falls back on failures", async () => {
+  process.env.SARVAM_API_KEY = "test-key";
+  let requests = 0;
+  globalThis.fetch = async (url, options) => {
+    requests++;
+    assert.equal(url, "https://api.sarvam.ai/translate");
+    assert.deepEqual(JSON.parse(options.body), {
+      input: "Kurta", source_language_code: "en-IN", target_language_code: "hi-IN", model: "mayura:v1",
+    });
+    return Response.json({ translated_text: "कुर्ता" });
+  };
+  assert.equal(await translateText("Kurta", "en-IN"), "Kurta");
+  assert.equal(requests, 0);
+  assert.equal(await translateText("Kurta", "hi-IN"), "कुर्ता");
+  globalThis.fetch = async () => Response.json({ error: { message: "Unavailable" } }, { status: 503 });
+  assert.equal(await translateText("Kurta", "hi-IN"), "Kurta");
 });
 
 test("chat rejects malformed structured responses", async () => {

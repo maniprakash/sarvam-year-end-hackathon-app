@@ -3,29 +3,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { supabaseBrowser } from "@/lib/supabase-browser";
+import { isVoiceLanguage, languageLabel, languages, type VoiceLanguageCode } from "@/lib/languages";
 import type { AbandonedCart, CallOutcome, TranscriptMessage } from "@/lib/types";
 
 type TurnResult = {
   callId: string;
   replyText: string;
   userText: string;
-  audioBase64: string;
+  audioBase64: string | null;
   outcome: CallOutcome;
   discountOffered: string;
-};
-
-const languageNames: Record<string, string> = {
-  "en-IN": "English",
-  "hi-IN": "Hindi",
-  "ta-IN": "Tamil",
-  "bn-IN": "Bengali",
-  "gu-IN": "Gujarati",
-  "kn-IN": "Kannada",
-  "ml-IN": "Malayalam",
-  "mr-IN": "Marathi",
-  "od-IN": "Odia",
-  "pa-IN": "Punjabi",
-  "te-IN": "Telugu",
+  localizedCartSummary?: { original: string; translated: string }[];
+  completed: boolean;
+  turnCount: number;
 };
 
 const money = (amount: number) =>
@@ -117,6 +107,10 @@ function Dashboard({ token }: { token: string }) {
   const [callError, setCallError] = useState("");
   const [busy, setBusy] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [callLanguage, setCallLanguage] = useState<VoiceLanguageCode>("en-IN");
+  const [localizedItems, setLocalizedItems] = useState<{ original: string; translated: string }[]>([]);
+  const [completed, setCompleted] = useState(false);
+  const [turnCount, setTurnCount] = useState(0);
   const sessionRef = useRef(0);
   const requestRef = useRef<AbortController | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -165,6 +159,7 @@ function Dashboard({ token }: { token: string }) {
     currentCallId: string | undefined,
     input: { text?: string; audio?: Blob },
     session: number,
+    language: VoiceLanguageCode,
   ) {
     setBusy(true);
     setCallError("");
@@ -173,6 +168,7 @@ function Dashboard({ token }: { token: string }) {
     const form = new FormData();
     form.append("cartId", cart.id);
     form.append("history", JSON.stringify(previous));
+    form.append("languageCode", language);
     if (currentCallId) form.append("callId", currentCallId);
     if (input.text) form.append("userText", input.text);
     if (input.audio) form.append("audio", input.audio, "recording");
@@ -189,7 +185,10 @@ function Dashboard({ token }: { token: string }) {
         ...(turn.userText ? [{ role: "user" as const, text: turn.userText }] : []),
         { role: "assistant", text: turn.replyText },
       ]);
-      setAudio(turn.audioBase64);
+      setAudio(turn.audioBase64 || "");
+      setCompleted(turn.completed);
+      setTurnCount(turn.turnCount);
+      if (turn.localizedCartSummary) setLocalizedItems(turn.localizedCartSummary);
       setMessage("");
       setCarts((current) => current.map((item) => item.id === cart.id ? { ...item, status: turn.outcome } : item));
     } catch (error) {
@@ -209,7 +208,12 @@ function Dashboard({ token }: { token: string }) {
     setAudio("");
     setMessage("");
     setCallError("");
-    void sendTurn(cart, [], undefined, {}, session);
+    const language = isVoiceLanguage(cart.preferred_language) ? cart.preferred_language : "en-IN";
+    setCallLanguage(language);
+    setLocalizedItems([]);
+    setCompleted(false);
+    setTurnCount(0);
+    void sendTurn(cart, [], undefined, {}, session, language);
   }
 
   function closeCall() {
@@ -272,7 +276,7 @@ function Dashboard({ token }: { token: string }) {
           setCallError("Recording is too large. Please record a shorter response.");
           return;
         }
-        void sendTurn(selected, history, callId, { audio: blob }, session);
+        void sendTurn(selected, history, callId, { audio: blob }, session, callLanguage);
       };
       recorder.start();
       setRecording(true);
@@ -333,7 +337,7 @@ function Dashboard({ token }: { token: string }) {
                 {!loadingCarts && !pageError && carts.length === 0 && <tr><td colSpan={6} className="empty">No abandoned carts yet.</td></tr>}
                 {carts.map((cart) => <tr key={cart.id}>
                   <td><div className="customer"><span className="customer-avatar">{cart.customer_name.split(" ").map((word) => word[0]).slice(0, 2).join("")}</span><div><strong>{cart.customer_name}</strong><small>{cart.phone}</small></div></div></td>
-                  <td><span className="language-badge">{languageNames[cart.preferred_language] || cart.preferred_language}</span></td>
+                  <td><span className="language-badge">{languageLabel(cart.preferred_language)}</span></td>
                   <td><div className="item-list">{cart.items.map((item, index) => <span key={`${item.name}-${index}`}>{item.name} <small>× {item.qty}</small></span>)}</div></td>
                   <td className="total">{money(Number(cart.cart_total))}</td>
                   <td><span className={`status status-${cart.status}`}><i />{cart.status}</span></td>
@@ -349,8 +353,17 @@ function Dashboard({ token }: { token: string }) {
 
       {selected && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeCall(); }}>
         <section className="call-panel" role="dialog" aria-modal="true" aria-labelledby="call-title">
-          <div className="panel-header"><div className="panel-title"><span className="panel-icon"><Icon name="phone" size={19} /></span><div><div className="panel-kicker"><span /> SIMULATED CALL</div><h2 id="call-title">{selected.customer_name}</h2><p>{languageNames[selected.preferred_language] || selected.preferred_language} · {money(Number(selected.cart_total))} cart</p></div></div><button className="icon-button" aria-label="Close call" onClick={closeCall}><Icon name="close" /></button></div>
+          <div className="panel-header"><div className="panel-title"><span className="panel-icon"><Icon name="phone" size={19} /></span><div><div className="panel-kicker"><span /> SIMULATED CALL</div><h2 id="call-title">{selected.customer_name}</h2><p>{languageLabel(selected.preferred_language)} · {money(Number(selected.cart_total))} cart</p></div></div><button className="icon-button" aria-label="Close call" onClick={closeCall}><Icon name="close" /></button></div>
           <div className="simulation-note"><Icon name="spark" size={16} /><span>This is a simulation. No phone call or payment link is sent.</span></div>
+          {!isVoiceLanguage(selected.preferred_language) && <div className="simulation-note" role="status">Assamese voice is unavailable. This call starts in English; choose another supported voice below.</div>}
+          <div className="call-language"><label htmlFor="call-language">CALL LANGUAGE</label><select id="call-language" value={callLanguage} disabled={busy || recording || completed} onChange={(event) => {
+            if (isVoiceLanguage(event.target.value)) {
+              setCallLanguage(event.target.value);
+              setLocalizedItems([]);
+              setAudio("");
+            }
+          }}>{Object.entries(languages).filter(([, language]) => language.speaker !== null).map(([code, language]) => <option key={code} value={code}>{language.label}{language.nativeName !== language.label ? ` / ${language.nativeName}` : ""}</option>)}</select><small>Applies to your next response · {turnCount}/8 turns used</small></div>
+          {localizedItems.length > 0 && <div className="localized-cart"><strong>CART ITEMS</strong>{localizedItems.map((item, index) => <div key={`${item.original}-${index}`}>{item.original}{item.translated !== item.original && <span> · {item.translated}</span>}</div>)}</div>}
           <div className="transcript" aria-live="polite">
             <div className="transcript-label">CONVERSATION STARTED</div>
             {history.map((entry, index) => <div key={index} className={`message-row ${entry.role}`}><span className="message-avatar">{entry.role === "assistant" ? <Icon name="spark" size={15} /> : "YOU"}</span><div><span className="message-author">{entry.role === "assistant" ? "CARTVOICE ASSISTANT" : "CUSTOMER"}</span><div className="bubble">{entry.text}</div></div></div>)}
@@ -359,13 +372,13 @@ function Dashboard({ token }: { token: string }) {
           </div>
           <div className="panel-bottom">
             {audio && <div className="audio-wrap"><span>ASSISTANT VOICE</span><audio key={history.length} controls autoPlay src={`data:audio/mpeg;base64,${audio}`}>Your browser does not support audio playback.</audio></div>}
-            {callError && <div className="notice error" role="alert">{callError}{!callId && <button className="retry" onClick={() => void sendTurn(selected, [], undefined, {}, sessionRef.current)}>Retry</button>}</div>}
-            <form className="composer" onSubmit={(event) => { event.preventDefault(); const text = message.trim(); if (text && !busy && !recording) void sendTurn(selected, history, callId, { text }, sessionRef.current); }}>
-              <input aria-label="Type your response" placeholder="Type a response..." value={message} onChange={(event) => setMessage(event.target.value)} disabled={busy || recording || !callId} maxLength={2500} />
-              <button type="button" className={`mic-button ${recording ? "active" : ""}`} aria-label={recording ? "Stop recording" : "Record a response"} title={recording ? "Stop recording" : "Record a response"} disabled={busy || !callId} onClick={() => void toggleRecording()}><Icon name="mic" size={19} /></button>
-              <button className="send-button" type="submit" disabled={busy || recording || !callId || !message.trim()} aria-label="Send response"><Icon name="send" size={18} /></button>
+            {callError && <div className="notice error" role="alert">{callError}{!callId && <button className="retry" onClick={() => void sendTurn(selected, [], undefined, {}, sessionRef.current, callLanguage)}>Retry</button>}</div>}
+            <form className="composer" onSubmit={(event) => { event.preventDefault(); const text = message.trim(); if (text && !busy && !recording && !completed) void sendTurn(selected, history, callId, { text }, sessionRef.current, callLanguage); }}>
+              <input aria-label="Type your response" placeholder="Type a response..." value={message} onChange={(event) => setMessage(event.target.value)} disabled={busy || recording || !callId || completed} maxLength={2500} />
+              <button type="button" className={`mic-button ${recording ? "active" : ""}`} aria-label={recording ? "Stop recording" : "Record a response"} title={recording ? "Stop recording" : "Record a response"} disabled={busy || !callId || completed} onClick={() => void toggleRecording()}><Icon name="mic" size={19} /></button>
+              <button className="send-button" type="submit" disabled={busy || recording || !callId || completed || !message.trim()} aria-label="Send response"><Icon name="send" size={18} /></button>
             </form>
-            <div className="composer-hint">{recording ? "Recording... tap the mic to send (25 seconds max)" : "Respond as the customer by typing or using your microphone."}</div>
+            <div className="composer-hint">{completed ? "This demo call has reached its turn limit." : recording ? "Recording... tap the mic to send (25 seconds max)" : "Respond as the customer by typing or using your microphone."}</div>
           </div>
         </section>
       </div>}

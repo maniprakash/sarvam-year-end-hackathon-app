@@ -1,5 +1,6 @@
-import { generateRecoveryReply, speechToText, textToSpeech } from "@/lib/sarvam";
+import { generateRecoveryReply, speechToText, textToSpeech, translateText } from "@/lib/sarvam";
 import { authorize } from "@/lib/auth";
+import { isVoiceLanguage, languages } from "@/lib/languages";
 import type { AbandonedCart, TranscriptMessage } from "@/lib/types";
 
 export const maxDuration = 240;
@@ -35,6 +36,7 @@ export async function POST(request: Request) {
   let callId: unknown;
   let history: unknown;
   let userText: unknown;
+  let languageCode: unknown;
   let audio: FormDataEntryValue | null = null;
   try {
     if (request.headers.get("content-type")?.includes("multipart/form-data")) {
@@ -43,12 +45,13 @@ export async function POST(request: Request) {
       callId = form.get("callId");
       history = JSON.parse(String(form.get("history") ?? "[]"));
       userText = form.get("userText");
+      languageCode = form.get("languageCode");
       audio = form.get("audio");
     } else {
       const body: unknown = await request.json();
       if (typeof body !== "object" || body === null) throw new Error("Invalid body");
       const fields = body as Record<string, unknown>;
-      ({ cartId, callId, history, userText } = fields);
+      ({ cartId, callId, history, userText, languageCode } = fields);
     }
   } catch {
     return Response.json({ error: "Invalid request body." }, { status: 400 });
@@ -65,6 +68,7 @@ export async function POST(request: Request) {
     (userText != null && (typeof userText !== "string" || userText.length > 2500)) ||
     (audio !== null && (!(audio instanceof File) || audio.size === 0)) ||
     (audio !== null && typeof userText === "string" && userText.trim().length > 0) ||
+    (languageCode != null && (typeof languageCode !== "string" || !isVoiceLanguage(languageCode))) ||
     (history.length > 0 && !callId) ||
     (callId && !audio && (typeof userText !== "string" || !userText.trim()))
   ) {
@@ -92,11 +96,18 @@ export async function POST(request: Request) {
     }
     if (!data) return Response.json({ error: "Cart not found." }, { status: 404 });
     const cart: AbandonedCart = data;
-
+    const activeLanguage = typeof languageCode === "string" && isVoiceLanguage(languageCode)
+      ? languageCode
+      : isVoiceLanguage(cart.preferred_language) ? cart.preferred_language : "en-IN";
+    let activeCallId = typeof callId === "string" ? callId : null;
+    let savedHistory: TranscriptMessage[] = [];
+    let previousOutcome: "called" | "recovered" | "callback" = "called";
+    let previousSummary = "";
+    let previousDiscount = "";
     if (callId) {
       const { data: call, error: callError } = await supabase
         .from("recovery_calls")
-        .select("id")
+        .select("id,transcript,outcome,summary,discount_offered")
         .eq("id", callId)
         .eq("cart_id", cartId)
         .maybeSingle();
@@ -105,25 +116,77 @@ export async function POST(request: Request) {
         return Response.json({ error: "Could not load the call." }, { status: 500 });
       }
       if (!call) return Response.json({ error: "Call not found for this cart." }, { status: 404 });
+      if (!isHistory(call.transcript)) throw new Error("Stored call transcript is invalid.");
+      savedHistory = call.transcript;
+      previousOutcome = call.outcome;
+      previousSummary = call.summary;
+      previousDiscount = call.discount_offered;
+    } else {
+      const { data: newCall, error: createError } = await supabase
+        .from("recovery_calls")
+        .insert({ cart_id: cartId })
+        .select("id")
+        .single();
+      if (createError || !newCall) {
+        console.error("Could not start call:", createError?.message);
+        return Response.json({ error: "Could not start the call." }, { status: 500 });
+      }
+      activeCallId = newCall.id;
+    }
+
+    const { data: turnNumber, error: reserveError } = await supabase.rpc("reserve_recovery_turn", {
+      p_cart_id: cartId,
+      p_call_id: activeCallId,
+    });
+    if (reserveError) {
+      console.error("Could not reserve call turn:", reserveError.message);
+      return Response.json({ error: "Could not reserve the call turn." }, { status: 500 });
+    }
+    if (turnNumber === null) {
+      const wrapUp = languages[activeLanguage].wrapUp;
+      const transcript: TranscriptMessage[] = [
+        ...savedHistory,
+        { role: "assistant", text: wrapUp },
+      ];
+      const outcome = cart.status === "recovered" ? "recovered" : previousOutcome;
+      const { error: saveError } = await supabase.rpc("save_recovery_turn", {
+        p_cart_id: cartId,
+        p_call_id: activeCallId,
+        p_transcript: transcript,
+        p_outcome: outcome,
+        p_summary: previousSummary,
+        p_discount_offered: previousDiscount,
+      });
+      if (saveError) {
+        console.error("Could not save call wrap-up:", saveError.message);
+        return Response.json({ error: "Could not save the call wrap-up." }, { status: 500 });
+      }
+      return Response.json({
+        callId: activeCallId, replyText: wrapUp, userText: "", audioBase64: null,
+        outcome, discountOffered: previousDiscount, completed: true, turnCount: 8,
+      });
     }
 
     const spokenText = audio instanceof File
-      ? await speechToText(audio, cart.preferred_language)
+      ? await speechToText(audio, activeLanguage)
       : typeof userText === "string" ? userText.trim() : "";
     if (spokenText.length > 2500) {
       return Response.json({ error: "Your transcribed response is too long. Please try a shorter response." }, { status: 400 });
     }
-    const reply = await generateRecoveryReply(cart, history, spokenText || undefined);
-    const audioBase64 = await textToSpeech(reply.reply_text, cart.preferred_language);
+    const localizedItems = await Promise.all(cart.items.map((item) => translateText(item.name, activeLanguage)));
+    const reply = await generateRecoveryReply(
+      { ...cart, preferred_language: activeLanguage }, savedHistory, spokenText || undefined, localizedItems,
+    );
+    const audioBase64 = await textToSpeech(reply.reply_text, activeLanguage);
     const transcript: TranscriptMessage[] = [
-      ...history,
+      ...savedHistory,
       ...(spokenText ? [{ role: "user" as const, text: spokenText }] : []),
       { role: "assistant", text: reply.reply_text },
     ];
     const outcome = cart.status === "recovered" ? "recovered" : reply.outcome;
     const { data: savedCallId, error: saveError } = await supabase.rpc("save_recovery_turn", {
       p_cart_id: cartId,
-      p_call_id: callId || null,
+      p_call_id: activeCallId,
       p_transcript: transcript,
       p_outcome: outcome,
       p_summary: reply.summary,
@@ -140,6 +203,11 @@ export async function POST(request: Request) {
       audioBase64,
       outcome,
       discountOffered: reply.discount_offered,
+      localizedCartSummary: cart.items.map((item, index) => ({
+        original: item.name, translated: localizedItems[index],
+      })),
+      completed: false,
+      turnCount: turnNumber,
     });
   } catch (error) {
     console.error("Could not complete call turn:", error);

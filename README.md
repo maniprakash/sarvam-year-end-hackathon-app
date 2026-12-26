@@ -13,9 +13,11 @@ Next.js, Supabase, and Sarvam AI for the Sarvam AI Year-End Hackathon.
 
 1. Install Node.js 22 and run `npm install`.
 2. Create a Supabase project and run `supabase/schema.sql` in its SQL editor.
-   The script creates the tables and three fictional sample carts; rerunning it
+   The script creates the tables and eight fictional sample carts; rerunning it
    does not overwrite existing sample rows. **Existing deployments must rerun
-   this script:** it removes the previous anonymous-access demo policies.
+   this script** before deploying the updated app to add the turn-limit
+   migration and functions. To add only the five new carts, run
+   `supabase/seed_day3.sql` separately; this does not apply the migration.
 3. In Supabase Authentication, disable public sign-ups and anonymous sign-ins,
    then create an email/password user for each person who needs access. Copy
    each user's UUID from Authentication > Users. In the SQL editor, run the
@@ -57,8 +59,16 @@ the purchase; it is not verified against an order system. Browser autoplay
 policies may require pressing play on the audio controls.
 
 The app uses Sarvam's `sarvam-105b-conversations`, `bulbul:v4-flash`, and
-`saaras:v3` models. Sarvam currently marks Saaras v3 as legacy. Customer/cart
-data and audio are sent to Sarvam to generate and transcribe responses.
+`saaras:v3` models, plus `mayura:v1` for item-name translation. Sarvam
+currently marks Saaras v3 as legacy. Customer/cart data and audio are sent to
+Sarvam to generate and transcribe responses.
+
+The call panel can switch supported voice languages for the next turn. Sarvam
+does not currently support Assamese in Bulbul v4 or Mayura v1; Assamese carts
+start in English and the switcher only lists supported voices. Failed
+translations fall back to the original item names. Calls allow eight model
+turns, including the opening greeting; the next request returns a text-only
+wrap-up. Failed reserved turns also count toward the limit.
 
 **Demo security:** Each allowlisted account can access and modify all demo
 carts and calls, including directly through the Supabase API. Use fictional

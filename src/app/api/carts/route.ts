@@ -1,10 +1,12 @@
-import { getSupabase } from "@/lib/supabase";
+import { authorize } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    const { data, error } = await getSupabase()
+    const auth = await authorize(request);
+    if ("error" in auth) return Response.json({ error: auth.error }, { status: auth.status });
+    const { data, error } = await auth.supabase
       .from("abandoned_carts")
       .select("*")
       .order("created_at", { ascending: false });

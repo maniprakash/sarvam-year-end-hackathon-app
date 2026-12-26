@@ -120,11 +120,17 @@ export async function textToSpeech(text: string, languageCode: string): Promise<
   if (!speaker) throw new Error(`Unsupported voice language: ${languageCode}`);
   const data = await sarvamRequest(
     "/text-to-speech",
-    JSON.stringify({ text, language_code: languageCode, model: "bulbul:v4-flash", speaker }),
+    JSON.stringify({
+      text, language_code: languageCode, model: "bulbul:v4-flash", speaker,
+      output_audio_codec: "mp3",
+    }),
     "application/json",
   );
   if (!isRecord(data) || !Array.isArray(data.audios) || typeof data.audios[0] !== "string" || !data.audios[0]) {
     throw new Error("Sarvam text-to-speech returned no audio.");
+  }
+  if (data.audios[0].length > 3_000_000) {
+    throw new Error("The generated audio is too large. Please try again with a shorter reply.");
   }
   return data.audios[0];
 }

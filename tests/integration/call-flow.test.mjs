@@ -42,34 +42,54 @@ test("dashboard API starts a call and persists a recorded callback turn", async 
   }
   assert.ok(ready, `Server failed to start: ${output}`);
   const cartId = "10000000-0000-4000-8000-000000000001";
-  const cartResponse = await fetch(`${base}/api/carts`);
+  const headers = { Authorization: "Bearer authorized-token" };
+  assert.equal((await fetch(`${base}/api/carts`)).status, 401);
+  assert.equal((await fetch(`${base}/api/call/turn`, { method: "POST" })).status, 401);
+  assert.equal((await fetch(`${base}/api/carts`, { headers: { Authorization: "Bearer invalid-token" } })).status, 401);
+  assert.equal((await fetch(`${base}/api/carts`, { headers: { Authorization: "Bearer unauthorized-token" } })).status, 403);
+  const cartResponse = await fetch(`${base}/api/carts`, { headers });
   assert.equal(cartResponse.status, 200);
   assert.equal((await cartResponse.json()).carts[0].status, "pending");
 
   const invalid = await fetch(`${base}/api/call/turn`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cartId: "bad", history: [] }),
+    method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ cartId: "bad", history: [] }),
   });
   assert.equal(invalid.status, 400);
 
   const first = await fetch(`${base}/api/call/turn`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cartId, history: [] }),
+    method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ cartId, history: [] }),
   });
   assert.equal(first.status, 200, await first.clone().text());
   const initial = await first.json();
   assert.equal(initial.outcome, "called");
   assert.equal(initial.audioBase64, "d2F2");
-  assert.equal((await (await fetch(`${base}/api/carts`)).json()).carts[0].status, "called");
+  assert.equal((await (await fetch(`${base}/api/carts`, { headers })).json()).carts[0].status, "called");
+
+  const limited = await fetch(`${base}/api/call/turn`, {
+    method: "POST",
+    headers: { Authorization: "Bearer rate-limited-token", "content-type": "application/json" },
+    body: JSON.stringify({ cartId, history: [] }),
+  });
+  assert.equal(limited.status, 429);
 
   const form = new FormData();
   form.append("cartId", cartId);
   form.append("callId", initial.callId);
   form.append("history", JSON.stringify([{ role: "assistant", text: initial.replyText }]));
   form.append("audio", new Blob(["recording"], { type: "audio/webm" }), "recording.webm");
-  const second = await fetch(`${base}/api/call/turn`, { method: "POST", body: form });
+  const second = await fetch(`${base}/api/call/turn`, { method: "POST", headers, body: form });
   assert.equal(second.status, 200, await second.clone().text());
   const response = await second.json();
   assert.equal(response.callId, initial.callId);
   assert.equal(response.userText, "Call me later");
   assert.equal(response.outcome, "callback");
-  assert.equal((await (await fetch(`${base}/api/carts`)).json()).carts[0].status, "callback");
+  assert.equal((await (await fetch(`${base}/api/carts`, { headers })).json()).carts[0].status, "callback");
+
+  const oversized = new FormData();
+  oversized.append("cartId", cartId);
+  oversized.append("callId", initial.callId);
+  oversized.append("history", "[]");
+  oversized.append("audio", new Blob([new Uint8Array(3 * 1024 * 1024 + 1)], { type: "audio/webm" }), "recording.webm");
+  const tooLarge = await fetch(`${base}/api/call/turn`, { method: "POST", headers, body: oversized });
+  assert.equal(tooLarge.status, 413);
 });

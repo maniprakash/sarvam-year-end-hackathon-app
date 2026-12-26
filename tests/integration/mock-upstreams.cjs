@@ -1,4 +1,3 @@
-const realFetch = globalThis.fetch;
 const cart = {
   id: "10000000-0000-4000-8000-000000000001",
   customer_name: "Test Customer",
@@ -14,6 +13,7 @@ let call;
 
 globalThis.fetch = async (input, options = {}) => {
   const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
+  const headers = new Headers(options.headers);
   if (url.hostname === "api.sarvam.ai") {
     if (url.pathname === "/v2/chat/completions") {
       const request = JSON.parse(options.body);
@@ -30,6 +30,30 @@ globalThis.fetch = async (input, options = {}) => {
     return Response.json({ error: { message: "Unexpected Sarvam endpoint" } }, { status: 500 });
   }
   if (url.hostname === "mock-supabase.invalid") {
+    const token = headers.get("authorization");
+    if (url.pathname === "/auth/v1/user") {
+      if (token !== "Bearer authorized-token" && token !== "Bearer unauthorized-token" && token !== "Bearer rate-limited-token") {
+        return Response.json({ message: "Invalid token" }, { status: 401 });
+      }
+      return Response.json({
+        id: token !== "Bearer unauthorized-token"
+          ? "30000000-0000-4000-8000-000000000001"
+          : "30000000-0000-4000-8000-000000000002",
+        aud: "authenticated",
+        role: "authenticated",
+      });
+    }
+    if (url.pathname.endsWith("/authorized_users")) {
+      return Response.json(token === "Bearer authorized-token" || token === "Bearer rate-limited-token"
+        ? [{ user_id: "30000000-0000-4000-8000-000000000001" }]
+        : []);
+    }
+    if (url.pathname.endsWith("/rpc/consume_recovery_rate_limit")) {
+      return Response.json(token === "Bearer authorized-token");
+    }
+    if (token !== "Bearer authorized-token") {
+      return Response.json({ message: "Not authorized" }, { status: 403 });
+    }
     if (url.pathname.endsWith("/abandoned_carts")) return Response.json([cart]);
     if (url.pathname.endsWith("/recovery_calls")) return Response.json(call ? [call] : []);
     if (url.pathname.endsWith("/rpc/save_recovery_turn")) {
@@ -48,5 +72,5 @@ globalThis.fetch = async (input, options = {}) => {
     }
     return Response.json({ message: "Unexpected database endpoint" }, { status: 500 });
   }
-  return realFetch(input, options);
+  throw new Error(`Unexpected external request in integration test: ${url.hostname}`);
 };

@@ -3,6 +3,12 @@
 A simulated multilingual abandoned-cart voice recovery dashboard built with
 Next.js, Supabase, and Sarvam AI for the Sarvam AI Year-End Hackathon.
 
+## Demo access
+
+- Demo: [CartVoice on Vercel](https://sarvam-year-end-hackathon-app.vercel.app/)
+- Sign-in email: `judge@cartvoice.demo`
+- Sign-in password: `Demo123$`
+
 ## Setup
 
 1. Install Node.js 22 and run `npm install`.

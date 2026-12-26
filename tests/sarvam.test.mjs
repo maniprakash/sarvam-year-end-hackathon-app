@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+import { generateRecoveryReply, speechToText, textToSpeech } from "../src/lib/sarvam.ts";
+
+const originalFetch = globalThis.fetch;
+const originalKey = process.env.SARVAM_API_KEY;
+const cart = {
+  id: "10000000-0000-4000-8000-000000000001",
+  customer_name: "Test Customer",
+  phone: "+919000000001",
+  preferred_language: "hi-IN",
+  items: [{ name: "Kurta", qty: 1, price: 999 }],
+  cart_total: 999,
+  status: "pending",
+  created_at: "2026-01-01T00:00:00Z",
+};
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  if (originalKey === undefined) delete process.env.SARVAM_API_KEY;
+  else process.env.SARVAM_API_KEY = originalKey;
+});
+
+test("chat sends cart, conversation, language, and JSON mode", async () => {
+  process.env.SARVAM_API_KEY = "test-key";
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, "https://api.sarvam.ai/v2/chat/completions");
+    assert.equal(options.headers["api-subscription-key"], "test-key");
+    const body = JSON.parse(options.body);
+    assert.equal(body.model, "sarvam-105b-conversations");
+    assert.deepEqual(body.response_format, { type: "json_object" });
+    assert.match(body.messages[0].content, /hi-IN/);
+    assert.match(body.messages[0].content, /Kurta/);
+    assert.doesNotMatch(body.messages[0].content, /919000000001/);
+    assert.deepEqual(body.messages.slice(1), [
+      { role: "assistant", content: "Hello" },
+      { role: "user", content: "Call me later" },
+    ]);
+    return Response.json({ choices: [{ message: { content: JSON.stringify({
+      reply_text: "Sure", outcome: "callback", discount_offered: "", summary: "Callback requested",
+    }) } }] });
+  };
+  assert.deepEqual(await generateRecoveryReply(cart, [{ role: "assistant", text: "Hello" }], "Call me later"), {
+    reply_text: "Sure", outcome: "callback", discount_offered: "", summary: "Callback requested",
+  });
+});
+
+test("chat rejects malformed structured responses", async () => {
+  process.env.SARVAM_API_KEY = "test-key";
+  globalThis.fetch = async () => Response.json({
+    choices: [{ message: { content: JSON.stringify({ reply_text: "Hello", outcome: "unknown" }) } }],
+  });
+  await assert.rejects(generateRecoveryReply(cart, []), /invalid recovery reply/);
+});
+
+test("speech synthesis uses a valid model-specific speaker and returns audio", async () => {
+  process.env.SARVAM_API_KEY = "test-key";
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, "https://api.sarvam.ai/text-to-speech");
+    assert.deepEqual(JSON.parse(options.body), {
+      text: "Hello", language_code: "hi-IN", model: "bulbul:v4-flash", speaker: "priya_hi_recovery",
+    });
+    return Response.json({ audios: ["d2F2"] });
+  };
+  assert.equal(await textToSpeech("Hello", "hi-IN"), "d2F2");
+  await assert.rejects(textToSpeech("Hello", "xx-IN"), /Unsupported voice language/);
+});
+
+test("speech transcription sends an audio file and the requested language", async () => {
+  process.env.SARVAM_API_KEY = "test-key";
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, "https://api.sarvam.ai/speech-to-text");
+    assert.equal(options.body.get("model"), "saaras:v3");
+    assert.equal(options.body.get("language_code"), "ta-IN");
+    assert.equal(options.body.get("file").type, "audio/webm");
+    return Response.json({ transcript: " vanakkam " });
+  };
+  assert.equal(await speechToText(new Blob(["audio"], { type: "audio/webm" }), "ta-IN"), "vanakkam");
+});
+
+test("upstream errors include their status and message", async () => {
+  process.env.SARVAM_API_KEY = "test-key";
+  globalThis.fetch = async () => Response.json({ error: { message: "Invalid request" } }, { status: 400 });
+  await assert.rejects(textToSpeech("Hello", "en-IN"), /HTTP 400.*Invalid request/);
+});

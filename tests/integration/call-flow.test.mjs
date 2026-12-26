@@ -63,6 +63,8 @@ test("dashboard API starts a call and persists a recorded callback turn", async 
   const initial = await first.json();
   assert.equal(initial.outcome, "called");
   assert.equal(initial.audioBase64, "d2F2");
+  assert.equal(initial.turnCount, 1);
+  assert.deepEqual(initial.localizedCartSummary, [{ original: "Kurta", translated: "hi-IN: Kurta" }]);
   assert.equal((await (await fetch(`${base}/api/carts`, { headers })).json()).carts[0].status, "called");
 
   const limited = await fetch(`${base}/api/call/turn`, {
@@ -76,6 +78,7 @@ test("dashboard API starts a call and persists a recorded callback turn", async 
   form.append("cartId", cartId);
   form.append("callId", initial.callId);
   form.append("history", JSON.stringify([{ role: "assistant", text: initial.replyText }]));
+  form.append("languageCode", "ta-IN");
   form.append("audio", new Blob(["recording"], { type: "audio/webm" }), "recording.webm");
   const second = await fetch(`${base}/api/call/turn`, { method: "POST", headers, body: form });
   assert.equal(second.status, 200, await second.clone().text());
@@ -83,6 +86,8 @@ test("dashboard API starts a call and persists a recorded callback turn", async 
   assert.equal(response.callId, initial.callId);
   assert.equal(response.userText, "Call me later");
   assert.equal(response.outcome, "callback");
+  assert.equal(response.turnCount, 2);
+  assert.equal(response.localizedCartSummary[0].translated, "ta-IN: Kurta");
   assert.equal((await (await fetch(`${base}/api/carts`, { headers })).json()).carts[0].status, "callback");
 
   const oversized = new FormData();
@@ -92,4 +97,32 @@ test("dashboard API starts a call and persists a recorded callback turn", async 
   oversized.append("audio", new Blob([new Uint8Array(3 * 1024 * 1024 + 1)], { type: "audio/webm" }), "recording.webm");
   const tooLarge = await fetch(`${base}/api/call/turn`, { method: "POST", headers, body: oversized });
   assert.equal(tooLarge.status, 413);
+
+  for (let turn = 3; turn <= 8; turn++) {
+    const next = await fetch(`${base}/api/call/turn`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ cartId, callId: initial.callId, history: [], userText: "Continue", languageCode: "en-IN" }),
+    });
+    assert.equal(next.status, 200, await next.clone().text());
+    assert.equal((await next.json()).turnCount, turn);
+  }
+  const wrap = await fetch(`${base}/api/call/turn`, {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ cartId, callId: initial.callId, history: [], userText: "Continue", languageCode: "hi-IN" }),
+  });
+  assert.equal(wrap.status, 200, await wrap.clone().text());
+  const finished = await wrap.json();
+  assert.equal(finished.completed, true);
+  assert.equal(finished.turnCount, 8);
+  assert.equal(finished.audioBase64, null);
+  assert.match(finished.replyText, /धन्यवाद/);
+
+  const unsupported = await fetch(`${base}/api/call/turn`, {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ cartId, history: [], languageCode: "as-IN" }),
+  });
+  assert.equal(unsupported.status, 400);
 });

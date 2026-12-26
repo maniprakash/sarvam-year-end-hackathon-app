@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { test } from "node:test";
+
+test("dashboard API starts a call and persists a recorded callback turn", async (t) => {
+  const port = await new Promise((resolvePort, reject) => {
+    const server = createServer();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      server.close(() => resolvePort(address.port));
+    });
+  });
+  const base = `http://127.0.0.1:${port}`;
+  let output = "";
+  const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", String(port), "-H", "127.0.0.1"], {
+    env: {
+      ...process.env,
+      NEXT_TELEMETRY_DISABLED: "1",
+      NEXT_PUBLIC_SUPABASE_URL: "https://mock-supabase.invalid",
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "test-key",
+      SARVAM_API_KEY: "test-key",
+      NODE_OPTIONS: `--require=${resolve("tests/integration/mock-upstreams.cjs")}`,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  server.stdout.on("data", (chunk) => { output += chunk; });
+  server.stderr.on("data", (chunk) => { output += chunk; });
+  t.after(() => server.kill());
+
+  let ready = false;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    try {
+      const response = await fetch(base);
+      if (response.ok) { ready = true; break; }
+    } catch {
+      await sleep(100);
+    }
+  }
+  assert.ok(ready, `Server failed to start: ${output}`);
+  const cartId = "10000000-0000-4000-8000-000000000001";
+  const cartResponse = await fetch(`${base}/api/carts`);
+  assert.equal(cartResponse.status, 200);
+  assert.equal((await cartResponse.json()).carts[0].status, "pending");
+
+  const invalid = await fetch(`${base}/api/call/turn`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cartId: "bad", history: [] }),
+  });
+  assert.equal(invalid.status, 400);
+
+  const first = await fetch(`${base}/api/call/turn`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cartId, history: [] }),
+  });
+  assert.equal(first.status, 200, await first.clone().text());
+  const initial = await first.json();
+  assert.equal(initial.outcome, "called");
+  assert.equal(initial.audioBase64, "d2F2");
+  assert.equal((await (await fetch(`${base}/api/carts`)).json()).carts[0].status, "called");
+
+  const form = new FormData();
+  form.append("cartId", cartId);
+  form.append("callId", initial.callId);
+  form.append("history", JSON.stringify([{ role: "assistant", text: initial.replyText }]));
+  form.append("audio", new Blob(["recording"], { type: "audio/webm" }), "recording.webm");
+  const second = await fetch(`${base}/api/call/turn`, { method: "POST", body: form });
+  assert.equal(second.status, 200, await second.clone().text());
+  const response = await second.json();
+  assert.equal(response.callId, initial.callId);
+  assert.equal(response.userText, "Call me later");
+  assert.equal(response.outcome, "callback");
+  assert.equal((await (await fetch(`${base}/api/carts`)).json()).carts[0].status, "callback");
+});

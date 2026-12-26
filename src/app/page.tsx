@@ -1,0 +1,305 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import type { AbandonedCart, CallOutcome, TranscriptMessage } from "@/lib/types";
+
+type TurnResult = {
+  callId: string;
+  replyText: string;
+  userText: string;
+  audioBase64: string;
+  outcome: CallOutcome;
+  discountOffered: string;
+};
+
+const languageNames: Record<string, string> = {
+  "en-IN": "English",
+  "hi-IN": "Hindi",
+  "ta-IN": "Tamil",
+  "bn-IN": "Bengali",
+  "gu-IN": "Gujarati",
+  "kn-IN": "Kannada",
+  "ml-IN": "Malayalam",
+  "mr-IN": "Marathi",
+  "od-IN": "Odia",
+  "pa-IN": "Punjabi",
+  "te-IN": "Telugu",
+};
+
+const money = (amount: number) =>
+  new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    maximumFractionDigits: 2,
+  }).format(amount);
+
+function Icon({ name, size = 20 }: { name: "spark" | "phone" | "mic" | "send" | "close" | "cart" | "arrow"; size?: number }) {
+  const paths = {
+    spark: <path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3ZM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z" />,
+    phone: <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7l.4 2.8a2 2 0 0 1-.6 1.7L7.6 9.5a16 16 0 0 0 6.9 6.9l1.3-1.3a2 2 0 0 1 1.7-.6l2.8.4a2 2 0 0 1 1.7 2Z" />,
+    mic: <><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10a7 7 0 0 0 14 0M12 17v4m-3 0h6" /></>,
+    send: <><path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13" /></>,
+    close: <path d="m18 6-12 12M6 6l12 12" />,
+    cart: <><circle cx="9" cy="21" r="1" /><circle cx="20" cy="21" r="1" /><path d="M2 3h2l2.5 12.5a2 2 0 0 0 2 1.5h9.7a2 2 0 0 0 2-1.6L22 7H5" /></>,
+    arrow: <path d="M5 12h14m-6-6 6 6-6 6" />,
+  };
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
+}
+
+export default function Home() {
+  const [carts, setCarts] = useState<AbandonedCart[]>([]);
+  const [loadingCarts, setLoadingCarts] = useState(true);
+  const [pageError, setPageError] = useState("");
+  const [selected, setSelected] = useState<AbandonedCart | null>(null);
+  const [history, setHistory] = useState<TranscriptMessage[]>([]);
+  const [callId, setCallId] = useState<string>();
+  const [audio, setAudio] = useState("");
+  const [message, setMessage] = useState("");
+  const [callError, setCallError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const sessionRef = useRef(0);
+  const requestRef = useRef<AbortController | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const transcriptEnd = useRef<HTMLDivElement>(null);
+
+  const releaseMic = useCallback(() => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = null;
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/carts", { signal: controller.signal })
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Could not load carts.");
+        setCarts(result.carts);
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setPageError(error instanceof Error ? error.message : "Could not load carts.");
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoadingCarts(false); });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    transcriptEnd.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [history, busy]);
+
+  useEffect(() => () => {
+    requestRef.current?.abort();
+    if (recorderRef.current?.state === "recording") {
+      recorderRef.current.onstop = null;
+      recorderRef.current.stop();
+    }
+    releaseMic();
+  }, [releaseMic]);
+
+  async function sendTurn(
+    cart: AbandonedCart,
+    previous: TranscriptMessage[],
+    currentCallId: string | undefined,
+    input: { text?: string; audio?: Blob },
+    session: number,
+  ) {
+    setBusy(true);
+    setCallError("");
+    const controller = new AbortController();
+    requestRef.current = controller;
+    const form = new FormData();
+    form.append("cartId", cart.id);
+    form.append("history", JSON.stringify(previous));
+    if (currentCallId) form.append("callId", currentCallId);
+    if (input.text) form.append("userText", input.text);
+    if (input.audio) form.append("audio", input.audio, "recording");
+    try {
+      const response = await fetch("/api/call/turn", { method: "POST", body: form, signal: controller.signal });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not complete the call.");
+      if (sessionRef.current !== session) return;
+      const turn: TurnResult = result;
+      setCallId(turn.callId);
+      setHistory([
+        ...previous,
+        ...(turn.userText ? [{ role: "user" as const, text: turn.userText }] : []),
+        { role: "assistant", text: turn.replyText },
+      ]);
+      setAudio(turn.audioBase64);
+      setMessage("");
+      setCarts((current) => current.map((item) => item.id === cart.id ? { ...item, status: turn.outcome } : item));
+    } catch (error) {
+      if (!controller.signal.aborted && sessionRef.current === session) {
+        setCallError(error instanceof Error ? error.message : "Could not complete the call.");
+      }
+    } finally {
+      if (sessionRef.current === session) setBusy(false);
+    }
+  }
+
+  function startCall(cart: AbandonedCart) {
+    const session = ++sessionRef.current;
+    setSelected(cart);
+    setHistory([]);
+    setCallId(undefined);
+    setAudio("");
+    setMessage("");
+    setCallError("");
+    void sendTurn(cart, [], undefined, {}, session);
+  }
+
+  function closeCall() {
+    sessionRef.current++;
+    requestRef.current?.abort();
+    if (recorderRef.current?.state === "recording") {
+      recorderRef.current.onstop = null;
+      recorderRef.current.stop();
+    }
+    recorderRef.current = null;
+    releaseMic();
+    setRecording(false);
+    setBusy(false);
+    setSelected(null);
+  }
+
+  async function toggleRecording() {
+    if (recording) {
+      recorderRef.current?.stop();
+      return;
+    }
+    if (!selected) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setCallError("Microphone recording is not supported in this browser.");
+      return;
+    }
+    const session = sessionRef.current;
+    setCallError("");
+    setBusy(true);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (sessionRef.current !== session) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      streamRef.current = stream;
+      const recorder = new MediaRecorder(stream);
+      recorderRef.current = recorder;
+      const chunks: Blob[] = [];
+      let failed = false;
+      recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
+      recorder.onerror = () => {
+        failed = true;
+        setCallError("Recording failed. Please try again.");
+        setRecording(false);
+        releaseMic();
+      };
+      recorder.onstop = () => {
+        releaseMic();
+        recorderRef.current = null;
+        if (sessionRef.current !== session) return;
+        setRecording(false);
+        if (failed) return;
+        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        if (!blob.size) {
+          setCallError("No audio was recorded. Please try again.");
+          return;
+        }
+        void sendTurn(selected, history, callId, { audio: blob }, session);
+      };
+      recorder.start();
+      setRecording(true);
+      timerRef.current = setTimeout(() => {
+        if (recorder.state === "recording") recorder.stop();
+      }, 25000);
+    } catch (error) {
+      releaseMic();
+      if (sessionRef.current === session) {
+        setCallError(error instanceof Error ? `Microphone error: ${error.message}` : "Could not access the microphone.");
+      }
+    } finally {
+      if (sessionRef.current === session) setBusy(false);
+    }
+  }
+
+  const pending = carts.filter((cart) => cart.status === "pending").length;
+  const recovered = carts.filter((cart) => cart.status === "recovered").length;
+  const totalValue = carts.reduce((sum, cart) => sum + Number(cart.cart_total), 0);
+
+  return (
+    <main>
+      <header className="topbar">
+        <div className="topbar-inner">
+          <Link className="brand" href="/" aria-label="CartVoice home"><span className="brand-mark"><Icon name="spark" size={20} /></span><span>cart<span className="brand-accent">voice</span><small>RECOVERY STUDIO</small></span></Link>
+          <div className="topbar-right"><span className="demo-badge"><span /> DEMO WORKSPACE</span><span className="avatar">CV</span></div>
+        </div>
+      </header>
+
+      <div className="container">
+        <div className="breadcrumb">WORKSPACE <span>/</span> OVERVIEW</div>
+        <section className="hero">
+          <div><div className="eyebrow"><Icon name="spark" size={15} /> CONVERSATIONS THAT CONVERT</div><h1>Give every cart<br /><em>a second chance.</em></h1><p>Turn abandoned carts into meaningful conversations with a little help from AI.</p></div>
+          <div className="hero-note"><span className="hero-note-icon"><Icon name="phone" size={20} /></span><div><strong>Made for real conversations</strong><p>Reach customers in the language they feel at home in.</p></div></div>
+        </section>
+
+        <section className="metrics" aria-label="Cart overview">
+          <div className="metric"><span>TOTAL CARTS</span><strong>{loadingCarts ? "—" : carts.length.toString().padStart(2, "0")}</strong><small>Ready to reconnect</small></div>
+          <div className="metric"><span>AWAITING A CALL</span><strong>{loadingCarts ? "—" : pending.toString().padStart(2, "0")}</strong><small>Opportunities waiting</small></div>
+          <div className="metric"><span>RECOVERED</span><strong>{loadingCarts ? "—" : recovered.toString().padStart(2, "0")}</strong><small>Customer-reported purchases</small></div>
+          <div className="metric"><span>CART VALUE</span><strong>{loadingCarts ? "—" : money(totalValue)}</strong><small>Across all carts</small></div>
+        </section>
+
+        <section className="carts-section">
+          <div className="section-heading"><div><div className="eyebrow muted">YOUR OPPORTUNITIES</div><h2>Abandoned carts <span>{carts.length}</span></h2><p>Pick a cart and start a simulated voice conversation.</p></div><div className="section-tag"><span /> LIVE WORKSPACE</div></div>
+          {pageError && <div className="notice error" role="alert">{pageError}</div>}
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>CUSTOMER</th><th>LANGUAGE</th><th>CART ITEMS</th><th>TOTAL</th><th>STATUS</th><th><span className="sr-only">Action</span></th></tr></thead>
+              <tbody>
+                {loadingCarts && <tr><td colSpan={6} className="empty">Loading your carts...</td></tr>}
+                {!loadingCarts && !pageError && carts.length === 0 && <tr><td colSpan={6} className="empty">No abandoned carts yet.</td></tr>}
+                {carts.map((cart) => <tr key={cart.id}>
+                  <td><div className="customer"><span className="customer-avatar">{cart.customer_name.split(" ").map((word) => word[0]).slice(0, 2).join("")}</span><div><strong>{cart.customer_name}</strong><small>{cart.phone}</small></div></div></td>
+                  <td><span className="language-badge">{languageNames[cart.preferred_language] || cart.preferred_language}</span></td>
+                  <td><div className="item-list">{cart.items.map((item, index) => <span key={`${item.name}-${index}`}>{item.name} <small>× {item.qty}</small></span>)}</div></td>
+                  <td className="total">{money(Number(cart.cart_total))}</td>
+                  <td><span className={`status status-${cart.status}`}><i />{cart.status}</span></td>
+                  <td><button className="call-button" onClick={() => startCall(cart)}><Icon name="phone" size={15} /> Start Voice Call <Icon name="arrow" size={14} /></button></td>
+                </tr>)}
+              </tbody>
+            </table>
+          </div>
+          <div className="table-footer"><span>Showing {carts.length} {carts.length === 1 ? "cart" : "carts"}</span><span>POWERED BY SARVAM AI <Icon name="spark" size={13} /></span></div>
+        </section>
+        <footer><span>Thoughtful follow-ups, better outcomes.</span><span>BUILT FOR THE SARVAM AI YEAR-END HACKATHON</span></footer>
+      </div>
+
+      {selected && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeCall(); }}>
+        <section className="call-panel" role="dialog" aria-modal="true" aria-labelledby="call-title">
+          <div className="panel-header"><div className="panel-title"><span className="panel-icon"><Icon name="phone" size={19} /></span><div><div className="panel-kicker"><span /> SIMULATED CALL</div><h2 id="call-title">{selected.customer_name}</h2><p>{languageNames[selected.preferred_language] || selected.preferred_language} · {money(Number(selected.cart_total))} cart</p></div></div><button className="icon-button" aria-label="Close call" onClick={closeCall}><Icon name="close" /></button></div>
+          <div className="simulation-note"><Icon name="spark" size={16} /><span>This is a simulation. No phone call or payment link is sent.</span></div>
+          <div className="transcript" aria-live="polite">
+            <div className="transcript-label">CONVERSATION STARTED</div>
+            {history.map((entry, index) => <div key={index} className={`message-row ${entry.role}`}><span className="message-avatar">{entry.role === "assistant" ? <Icon name="spark" size={15} /> : "YOU"}</span><div><span className="message-author">{entry.role === "assistant" ? "CARTVOICE ASSISTANT" : "CUSTOMER"}</span><div className="bubble">{entry.text}</div></div></div>)}
+            {busy && <div className="thinking"><span className="loading-dot" /> {history.length ? "Preparing a response..." : "Connecting your conversation..."}</div>}
+            <div ref={transcriptEnd} />
+          </div>
+          <div className="panel-bottom">
+            {audio && <div className="audio-wrap"><span>ASSISTANT VOICE</span><audio key={history.length} controls autoPlay src={`data:audio/wav;base64,${audio}`}>Your browser does not support audio playback.</audio></div>}
+            {callError && <div className="notice error" role="alert">{callError}{!callId && <button className="retry" onClick={() => void sendTurn(selected, [], undefined, {}, sessionRef.current)}>Retry</button>}</div>}
+            <form className="composer" onSubmit={(event) => { event.preventDefault(); const text = message.trim(); if (text && !busy && !recording) void sendTurn(selected, history, callId, { text }, sessionRef.current); }}>
+              <input aria-label="Type your response" placeholder="Type a response..." value={message} onChange={(event) => setMessage(event.target.value)} disabled={busy || recording || !callId} maxLength={2500} />
+              <button type="button" className={`mic-button ${recording ? "active" : ""}`} aria-label={recording ? "Stop recording" : "Record a response"} title={recording ? "Stop recording" : "Record a response"} disabled={busy || !callId} onClick={() => void toggleRecording()}><Icon name="mic" size={19} /></button>
+              <button className="send-button" type="submit" disabled={busy || recording || !callId || !message.trim()} aria-label="Send response"><Icon name="send" size={18} /></button>
+            </form>
+            <div className="composer-hint">{recording ? "Recording... tap the mic to send (25 seconds max)" : "Respond as the customer by typing or using your microphone."}</div>
+          </div>
+        </section>
+      </div>}
+    </main>
+  );
+}

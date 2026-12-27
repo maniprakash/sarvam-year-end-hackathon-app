@@ -1,5 +1,15 @@
 export type CartStatus = "pending" | "called" | "recovered" | "callback";
 export type CallOutcome = Exclude<CartStatus, "pending">;
+export type IntentTag = "High Intent" | "Price Sensitive" | "Callback Later" | "Not Interested";
+
+export type RecoveryAnalytics = {
+  total_value: number;
+  completed_calls: number;
+  recovered_count: number;
+  recovered_value: number;
+  recovery_rate: number;
+  latest_intents: Record<string, IntentTag | null>;
+};
 
 export type CartItem = {
   name: string;

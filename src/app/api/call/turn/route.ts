@@ -1,5 +1,6 @@
 import { generateRecoveryReply, speechToText, textToSpeech, translateText } from "@/lib/sarvam";
 import { authorize } from "@/lib/auth";
+import { finishCall } from "@/lib/finish-call";
 import { isVoiceLanguage, languages } from "@/lib/languages";
 import type { AbandonedCart, TranscriptMessage } from "@/lib/types";
 
@@ -107,7 +108,7 @@ export async function POST(request: Request) {
     if (callId) {
       const { data: call, error: callError } = await supabase
         .from("recovery_calls")
-        .select("id,transcript,outcome,summary,discount_offered")
+        .select("id,transcript,outcome,summary,discount_offered,completed_at")
         .eq("id", callId)
         .eq("cart_id", cartId)
         .maybeSingle();
@@ -116,6 +117,7 @@ export async function POST(request: Request) {
         return Response.json({ error: "Could not load the call." }, { status: 500 });
       }
       if (!call) return Response.json({ error: "Call not found for this cart." }, { status: 404 });
+      if (call.completed_at) return Response.json({ error: "This call has already ended." }, { status: 409 });
       if (!isHistory(call.transcript)) throw new Error("Stored call transcript is invalid.");
       savedHistory = call.transcript;
       previousOutcome = call.outcome;
@@ -133,6 +135,7 @@ export async function POST(request: Request) {
       }
       activeCallId = newCall.id;
     }
+    if (!activeCallId) throw new Error("Call ID is missing.");
 
     const { data: turnNumber, error: reserveError } = await supabase.rpc("reserve_recovery_turn", {
       p_cart_id: cartId,
@@ -161,9 +164,11 @@ export async function POST(request: Request) {
         console.error("Could not save call wrap-up:", saveError.message);
         return Response.json({ error: "Could not save the call wrap-up." }, { status: 500 });
       }
+      const classification = await finishCall(supabase, cartId, activeCallId, activeLanguage);
       return Response.json({
         callId: activeCallId, replyText: wrapUp, userText: "", audioBase64: null,
         outcome, discountOffered: previousDiscount, completed: true, turnCount: 8,
+        intentTag: classification.intentTag, managerSummary: classification.summary,
       });
     }
 

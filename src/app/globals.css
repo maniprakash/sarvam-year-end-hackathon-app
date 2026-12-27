@@ -18,6 +18,8 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 3px solid 
 .auth-card { width: min(100%, 420px); padding: 36px; background: #fff; border: 1px solid var(--line); border-radius: 16px; }
 .auth-card h1 { margin-top: 20px; font-size: 38px; }
 .auth-card p { color: var(--muted); line-height: 1.6; }
+.judge-callout { display: grid; gap: 5px; margin-top: 20px; padding: 13px 15px; color: #647d6c; background: #f3f8f0; border: 1px solid #e1eddd; border-radius: 9px; font-size: 11px; line-height: 1.5; }
+.judge-callout strong { color: #355d46; font-size: 12px; }
 .auth-form { display: grid; gap: 16px; margin-top: 24px; }
 .auth-form label { display: grid; gap: 7px; color: #53675b; font-size: 12px; font-weight: 700; }
 .auth-form input { width: 100%; padding: 11px; border: 1px solid #dfe8de; border-radius: 8px; }
@@ -80,6 +82,16 @@ tbody tr:last-child td { border-bottom: none; }
 .status-recovered { color: #4d8661; background: #eaf5e9; }
 .status-called { color: #678596; background: #edf4f7; }
 .status-callback { color: #a87450; background: #fbf0e9; }
+.cart-intent { margin-top: 7px; }
+.intent-badge { display: inline-block; padding: 5px 8px; border-radius: 20px; font-size: 10px; font-weight: 700; white-space: nowrap; }
+.intent-high { color: #39704b; background: #e8f5e9; }
+.intent-price { color: #9a6a22; background: #fff3da; }
+.intent-callback { color: #426d93; background: #edf4fb; }
+.intent-not-interested { color: #985752; background: #fbefed; }
+.call-result { margin-bottom: 12px; padding: 12px; background: #f7faf6; border-radius: 9px; }
+.call-result > strong { margin-right: 8px; color: #708575; font-size: 10px; letter-spacing: .8px; }
+.call-result p { margin: 8px 0 0; color: #64736a; font-size: 12px; line-height: 1.5; }
+.end-call-button { width: 100%; margin-top: 10px; padding: 10px; color: #466453; background: #f3f7f1; border: 1px solid #dfeadd; border-radius: 8px; font-weight: 700; font-size: 11px; }
 .call-button { display: inline-flex; align-items: center; gap: 7px; padding: 10px 12px; color: #325f49; background: #f3f7ef; border: 1px solid #e0ebdc; border-radius: 7px; white-space: nowrap; font-size: 10px; font-weight: 700; }
 .call-button:hover { color: white; background: var(--green); border-color: var(--green); }
 .empty { padding: 38px 20px; color: #8d9b91; text-align: center; }

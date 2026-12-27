@@ -102,6 +102,9 @@ globalThis.fetch = async (input, options = {}) => {
         if (!call || call.completed_at) return Response.json([]);
         call = { ...call, ...JSON.parse(options.body) };
       }
+      if (url.searchParams.has("completed_at") && options.method !== "PATCH") {
+        return Response.json(call?.completed_at && url.searchParams.get("cart_id") === `eq.${cart.id}` ? [call] : []);
+      }
       return Response.json(headers.get("accept")?.includes("application/vnd.pgrst.object")
         ? call : call ? [call] : []);
     }

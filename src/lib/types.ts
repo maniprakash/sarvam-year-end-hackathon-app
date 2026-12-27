@@ -33,6 +33,15 @@ export type TranscriptMessage = {
   text: string;
 };
 
+export type CompletedCall = {
+  id: string;
+  completed_at: string;
+  intent_tag: IntentTag | null;
+  summary: string;
+  discount_offered: string;
+  transcript: TranscriptMessage[];
+};
+
 export type RecoveryReply = {
   reply_text: string;
   outcome: CallOutcome;

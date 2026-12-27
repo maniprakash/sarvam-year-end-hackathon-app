@@ -46,6 +46,8 @@ test("dashboard API starts a call and persists a recorded callback turn", async 
   assert.equal((await fetch(`${base}/api/carts`)).status, 401);
   assert.equal((await fetch(`${base}/api/call/turn`, { method: "POST" })).status, 401);
   assert.equal((await fetch(`${base}/api/call/finish`, { method: "POST" })).status, 401);
+  assert.equal((await fetch(`${base}/api/call/history?cartId=${cartId}`)).status, 401);
+  assert.equal((await fetch(`${base}/api/call/history?cartId=bad`, { headers })).status, 400);
   assert.equal((await fetch(`${base}/api/carts`, { headers: { Authorization: "Bearer invalid-token" } })).status, 401);
   assert.equal((await fetch(`${base}/api/carts`, { headers: { Authorization: "Bearer unauthorized-token" } })).status, 403);
   const cartResponse = await fetch(`${base}/api/carts`, { headers });
@@ -70,6 +72,7 @@ test("dashboard API starts a call and persists a recorded callback turn", async 
   assert.equal(initial.turnCount, 1);
   assert.deepEqual(initial.localizedCartSummary, [{ original: "Kurta", translated: "hi-IN: Kurta" }]);
   assert.equal((await (await fetch(`${base}/api/carts`, { headers })).json()).carts[0].status, "called");
+  assert.deepEqual((await (await fetch(`${base}/api/call/history?cartId=${cartId}`, { headers })).json()).calls, []);
 
   const limited = await fetch(`${base}/api/call/turn`, {
     method: "POST",
@@ -127,6 +130,15 @@ test("dashboard API starts a call and persists a recorded callback turn", async 
   const dashboard = await (await fetch(`${base}/api/carts`, { headers })).json();
   assert.equal(dashboard.analytics.completed_calls, 1);
   assert.equal(dashboard.analytics.latest_intents[cartId], "Callback Later");
+  const savedHistory = await fetch(`${base}/api/call/history?cartId=${cartId}`, { headers });
+  assert.equal(savedHistory.status, 200);
+  const { calls } = await savedHistory.json();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].intent_tag, "Callback Later");
+  assert.equal(calls[0].summary, "The customer requested a callback.");
+  assert.ok(calls[0].transcript.some((entry) => entry.text === "Call me later"));
+  assert.equal(calls[0].transcript.at(-1).text, finished.replyText);
+  assert.deepEqual((await (await fetch(`${base}/api/call/history?cartId=10000000-0000-4000-8000-000000000002`, { headers })).json()).calls, []);
   const finish = await fetch(`${base}/api/call/finish`, {
     method: "POST", headers: { ...headers, "content-type": "application/json" },
     body: JSON.stringify({ cartId, callId: initial.callId, languageCode: "hi-IN" }),

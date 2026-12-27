@@ -216,6 +216,9 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     console.error("Could not complete call turn:", error);
+    if (error instanceof DOMException && error.name === "TimeoutError") {
+      return Response.json({ error: "The call service timed out. Please try again; the reserved turn still counts." }, { status: 504 });
+    }
     const message = error instanceof Error ? error.message : "Could not complete the call turn.";
     return Response.json({ error: message }, { status: 502 });
   }

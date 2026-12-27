@@ -4,7 +4,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { isVoiceLanguage, languageLabel, languages, type VoiceLanguageCode } from "@/lib/languages";
-import type { AbandonedCart, CallOutcome, IntentTag, RecoveryAnalytics, TranscriptMessage } from "@/lib/types";
+import type { AbandonedCart, CallOutcome, CartStatus, CompletedCall, IntentTag, RecoveryAnalytics, TranscriptMessage } from "@/lib/types";
+
+function Spinner() {
+  return <span className="spinner" aria-hidden="true" />;
+}
+
+function requestError(error: unknown, fallback: string): string {
+  if (error instanceof DOMException && error.name === "TimeoutError") {
+    return "The request timed out. It may still be processing; refresh the dashboard before retrying.";
+  }
+  return error instanceof Error ? error.message : fallback;
+}
 
 type TurnResult = {
   callId: string;
@@ -111,6 +122,12 @@ function Dashboard({ token }: { token: string }) {
   const [analytics, setAnalytics] = useState<RecoveryAnalytics | null>(null);
   const [loadingCarts, setLoadingCarts] = useState(true);
   const [pageError, setPageError] = useState("");
+  const [filter, setFilter] = useState<"all" | Extract<CartStatus, "pending" | "recovered" | "callback">>("all");
+  const [historyCart, setHistoryCart] = useState<AbandonedCart | null>(null);
+  const [savedCalls, setSavedCalls] = useState<CompletedCall[]>([]);
+  const [selectedSavedCall, setSelectedSavedCall] = useState("");
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState("");
   const [selected, setSelected] = useState<AbandonedCart | null>(null);
   const [history, setHistory] = useState<TranscriptMessage[]>([]);
   const [callId, setCallId] = useState<string>();
@@ -118,6 +135,8 @@ function Dashboard({ token }: { token: string }) {
   const [message, setMessage] = useState("");
   const [callError, setCallError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [activity, setActivity] = useState<"turn" | "finish" | "mic" | null>(null);
+  const actionRef = useRef(false);
   const [recording, setRecording] = useState(false);
   const [callLanguage, setCallLanguage] = useState<VoiceLanguageCode>("en-IN");
   const [localizedItems, setLocalizedItems] = useState<{ original: string; translated: string }[]>([]);
@@ -127,6 +146,7 @@ function Dashboard({ token }: { token: string }) {
   const [managerSummary, setManagerSummary] = useState("");
   const sessionRef = useRef(0);
   const requestRef = useRef<AbortController | null>(null);
+  const historyRequestRef = useRef<AbortController | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -140,7 +160,8 @@ function Dashboard({ token }: { token: string }) {
   }, []);
 
   const loadDashboard = useCallback(async (signal?: AbortSignal): Promise<{ carts: AbandonedCart[]; analytics: RecoveryAnalytics }> => {
-    const response = await fetch("/api/carts", { signal, headers: { Authorization: `Bearer ${token}` } });
+    const timeout = AbortSignal.timeout(30000);
+    const response = await fetch("/api/carts", { signal: signal ? AbortSignal.any([signal, timeout]) : timeout, headers: { Authorization: `Bearer ${token}` } });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "Could not load carts.");
     return result;
@@ -157,7 +178,7 @@ function Dashboard({ token }: { token: string }) {
         }
       })
       .catch((error: unknown) => {
-        if (!controller.signal.aborted) setPageError(error instanceof Error ? error.message : "Could not load carts.");
+        if (!controller.signal.aborted) setPageError(requestError(error, "Could not load carts."));
       })
       .finally(() => { if (!controller.signal.aborted) setLoadingCarts(false); });
     return () => controller.abort();
@@ -169,6 +190,7 @@ function Dashboard({ token }: { token: string }) {
 
   useEffect(() => () => {
     requestRef.current?.abort();
+    historyRequestRef.current?.abort();
     if (recorderRef.current?.state === "recording") {
       recorderRef.current.onstop = null;
       recorderRef.current.stop();
@@ -184,7 +206,10 @@ function Dashboard({ token }: { token: string }) {
     session: number,
     language: VoiceLanguageCode,
   ) {
+    if (actionRef.current) return;
+    actionRef.current = true;
     setBusy(true);
+    setActivity("turn");
     setCallError("");
     const controller = new AbortController();
     requestRef.current = controller;
@@ -196,7 +221,7 @@ function Dashboard({ token }: { token: string }) {
     if (input.text) form.append("userText", input.text);
     if (input.audio) form.append("audio", input.audio, "recording");
     try {
-      const response = await fetch("/api/call/turn", { method: "POST", body: form, signal: controller.signal, headers: { Authorization: `Bearer ${token}` } });
+      const response = await fetch("/api/call/turn", { method: "POST", body: form, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(250000)]), headers: { Authorization: `Bearer ${token}` } });
       if (response.status === 413) throw new Error("Recording is too large. Please record a shorter response.");
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Could not complete the call.");
@@ -230,14 +255,16 @@ function Dashboard({ token }: { token: string }) {
       }
     } catch (error) {
       if (!controller.signal.aborted && sessionRef.current === session) {
-        setCallError(error instanceof Error ? error.message : "Could not complete the call.");
+        setCallError(requestError(error, "Could not complete the call."));
       }
     } finally {
-      if (sessionRef.current === session) setBusy(false);
+      actionRef.current = false;
+      if (sessionRef.current === session) { setBusy(false); setActivity(null); }
     }
   }
 
   function startCall(cart: AbandonedCart) {
+    if (actionRef.current || selected) return;
     const session = ++sessionRef.current;
     setSelected(cart);
     setHistory([]);
@@ -256,15 +283,18 @@ function Dashboard({ token }: { token: string }) {
   }
 
   async function closeCall() {
-    if (busy || recording) return;
+    if (actionRef.current || busy || recording) return;
     if (callId && selected && !completed) {
+      actionRef.current = true;
       setBusy(true);
+      setActivity("finish");
       setCallError("");
       try {
         const response = await fetch("/api/call/finish", {
           method: "POST",
           headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
           body: JSON.stringify({ cartId: selected.id, callId, languageCode: callLanguage }),
+          signal: AbortSignal.timeout(100000),
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "Could not finish the call.");
@@ -280,9 +310,11 @@ function Dashboard({ token }: { token: string }) {
           setPageError(error instanceof Error ? error.message : "Could not refresh analytics.");
         }
       } catch (error) {
-        setCallError(error instanceof Error ? error.message : "Could not finish the call.");
+        setCallError(requestError(error, "Could not finish the call."));
       } finally {
+        actionRef.current = false;
         setBusy(false);
+        setActivity(null);
       }
       return;
     }
@@ -304,14 +336,16 @@ function Dashboard({ token }: { token: string }) {
       recorderRef.current?.stop();
       return;
     }
-    if (!selected) return;
+    if (!selected || actionRef.current) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       setCallError("Microphone recording is not supported in this browser.");
       return;
     }
     const session = sessionRef.current;
+    actionRef.current = true;
     setCallError("");
     setBusy(true);
+    setActivity("mic");
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (sessionRef.current !== session) {
@@ -355,12 +389,49 @@ function Dashboard({ token }: { token: string }) {
     } catch (error) {
       releaseMic();
       if (sessionRef.current === session) {
-        setCallError(error instanceof Error ? `Microphone error: ${error.message}` : "Could not access the microphone.");
+        setCallError(error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "PermissionDeniedError")
+          ? "Microphone permission was denied. Allow microphone access in your browser and try again."
+          : error instanceof Error ? `Microphone error: ${error.message}` : "Could not access the microphone.");
       }
     } finally {
-      if (sessionRef.current === session) setBusy(false);
+      actionRef.current = false;
+      if (sessionRef.current === session) { setBusy(false); setActivity(null); }
     }
   }
+
+  async function openHistory(cart: AbandonedCart) {
+    historyRequestRef.current?.abort();
+    const controller = new AbortController();
+    historyRequestRef.current = controller;
+    setHistoryCart(cart);
+    setSavedCalls([]);
+    setSelectedSavedCall("");
+    setHistoryError("");
+    setHistoryLoading(true);
+    try {
+      const response = await fetch(`/api/call/history?cartId=${encodeURIComponent(cart.id)}`, {
+        headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
+      });
+      const result: { calls?: CompletedCall[]; error?: string } = await response.json();
+      if (!response.ok || !result.calls) throw new Error(result.error || "Could not load call history.");
+      if (!controller.signal.aborted) {
+        setSavedCalls(result.calls);
+        setSelectedSavedCall(result.calls[0]?.id ?? "");
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setHistoryError(requestError(error, "Could not load call history."));
+    } finally {
+      if (!controller.signal.aborted) setHistoryLoading(false);
+    }
+  }
+
+  function closeHistory() {
+    historyRequestRef.current?.abort();
+    setHistoryCart(null);
+  }
+
+  const filteredCarts = filter === "all" ? carts : carts.filter((cart) => cart.status === filter);
+  const savedCall = savedCalls.find((call) => call.id === selectedSavedCall);
 
   async function signOut() {
     if (!supabaseBrowser) return;
@@ -392,26 +463,31 @@ function Dashboard({ token }: { token: string }) {
         </section>
 
         <section className="carts-section">
-          <div className="section-heading"><div><div className="eyebrow muted">YOUR OPPORTUNITIES</div><h2>Abandoned carts <span>{carts.length}</span></h2><p>Pick a cart and start a simulated voice conversation.</p></div><div className="section-tag"><span /> LIVE WORKSPACE</div></div>
+          <div className="section-heading"><div><div className="eyebrow muted">YOUR OPPORTUNITIES</div><h2>Abandoned carts <span>{carts.length}</span></h2><p>Select a cart to view its call history, or start a simulated call.</p></div><div className="section-tag"><span /> LIVE WORKSPACE</div></div>
           {pageError && <div className="notice error" role="alert">{pageError}</div>}
+          <div className="filters" aria-label="Filter carts by status">
+            {([
+              ["all", "All"], ["pending", "Pending"], ["recovered", "Recovered"], ["callback", "Callback Later"],
+            ] as const).map(([value, label]) => <button key={value} type="button" className={`filter-pill ${filter === value ? "selected" : ""}`} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}
+          </div>
           <div className="table-wrap">
             <table>
               <thead><tr><th>CUSTOMER</th><th>LANGUAGE</th><th>CART ITEMS</th><th>TOTAL</th><th>STATUS</th><th><span className="sr-only">Action</span></th></tr></thead>
               <tbody>
-                {loadingCarts && <tr><td colSpan={6} className="empty">Loading your carts...</td></tr>}
-                {!loadingCarts && !pageError && carts.length === 0 && <tr><td colSpan={6} className="empty">No abandoned carts yet.</td></tr>}
-                {carts.map((cart) => <tr key={cart.id}>
-                  <td><div className="customer"><span className="customer-avatar">{cart.customer_name.split(" ").map((word) => word[0]).slice(0, 2).join("")}</span><div><strong>{cart.customer_name}</strong><small>{cart.phone}</small></div></div></td>
+                {loadingCarts && <tr><td colSpan={6} className="empty"><Spinner /> Loading your carts...</td></tr>}
+                {!loadingCarts && !pageError && filteredCarts.length === 0 && <tr><td colSpan={6} className="empty">{carts.length ? "No carts match this filter." : "No abandoned carts yet."}</td></tr>}
+                {filteredCarts.map((cart) => <tr key={cart.id} className="cart-row" onClick={() => void openHistory(cart)}>
+                  <td><div className="customer"><span className="customer-avatar">{cart.customer_name.split(" ").map((word) => word[0]).slice(0, 2).join("")}</span><div><button type="button" className="history-link" onClick={(event) => { event.stopPropagation(); void openHistory(cart); }}>{cart.customer_name}</button><small>{cart.phone}</small></div></div></td>
                   <td><span className="language-badge">{languageLabel(cart.preferred_language)}</span></td>
                   <td><div className="item-list">{cart.items.map((item, index) => <span key={`${item.name}-${index}`}>{item.name} <small>× {item.qty}</small></span>)}</div></td>
                   <td className="total">{money(Number(cart.cart_total))}</td>
                   <td><span className={`status status-${cart.status}`}><i />{cart.status}</span>{analytics?.latest_intents[cart.id] && <div className="cart-intent"><IntentBadge tag={analytics.latest_intents[cart.id]!} /></div>}</td>
-                  <td><button className="call-button" onClick={() => startCall(cart)}><Icon name="phone" size={15} /> Start Voice Call <Icon name="arrow" size={14} /></button></td>
+                  <td><button className="call-button" disabled={busy || !!selected || !!historyCart} onClick={(event) => { event.stopPropagation(); startCall(cart); }}>{busy && selected?.id === cart.id ? <Spinner /> : <Icon name="phone" size={15} />} Start Voice Call <Icon name="arrow" size={14} /></button></td>
                 </tr>)}
               </tbody>
             </table>
           </div>
-          <div className="table-footer"><span>Showing {carts.length} {carts.length === 1 ? "cart" : "carts"}</span><span>POWERED BY SARVAM AI <Icon name="spark" size={13} /></span></div>
+          <div className="table-footer"><span>Showing {filteredCarts.length} {filteredCarts.length === 1 ? "cart" : "carts"}</span><span>POWERED BY SARVAM AI <Icon name="spark" size={13} /></span></div>
         </section>
         <footer><span>Thoughtful follow-ups, better outcomes.</span><span>BUILT FOR THE SARVAM AI YEAR-END HACKATHON</span></footer>
       </div>
@@ -432,7 +508,7 @@ function Dashboard({ token }: { token: string }) {
           <div className="transcript" aria-live="polite">
             <div className="transcript-label">CONVERSATION STARTED</div>
             {history.map((entry, index) => <div key={index} className={`message-row ${entry.role}`}><span className="message-avatar">{entry.role === "assistant" ? <Icon name="spark" size={15} /> : "YOU"}</span><div><span className="message-author">{entry.role === "assistant" ? "CARTVOICE ASSISTANT" : "CUSTOMER"}</span><div className="bubble">{entry.text}</div></div></div>)}
-            {busy && <div className="thinking"><span className="loading-dot" /> {history.length ? "Preparing a response..." : "Connecting your conversation..."}</div>}
+            {busy && <div className="thinking"><Spinner /> {activity === "finish" ? "Ending your call..." : activity === "mic" ? "Opening microphone..." : history.length ? "Preparing a response..." : "Connecting your conversation..."}</div>}
             <div ref={transcriptEnd} />
           </div>
           <div className="panel-bottom">
@@ -441,12 +517,22 @@ function Dashboard({ token }: { token: string }) {
             {callError && <div className="notice error" role="alert">{callError}{!callId && <button className="retry" onClick={() => void sendTurn(selected, [], undefined, {}, sessionRef.current, callLanguage)}>Retry</button>}</div>}
             <form className="composer" onSubmit={(event) => { event.preventDefault(); const text = message.trim(); if (text && !busy && !recording && !completed) void sendTurn(selected, history, callId, { text }, sessionRef.current, callLanguage); }}>
               <input aria-label="Type your response" placeholder="Type a response..." value={message} onChange={(event) => setMessage(event.target.value)} disabled={busy || recording || !callId || completed} maxLength={2500} />
-              <button type="button" className={`mic-button ${recording ? "active" : ""}`} aria-label={recording ? "Stop recording" : "Record a response"} title={recording ? "Stop recording" : "Record a response"} disabled={busy || !callId || completed} onClick={() => void toggleRecording()}><Icon name="mic" size={19} /></button>
-              <button className="send-button" type="submit" disabled={busy || recording || !callId || completed || !message.trim()} aria-label="Send response"><Icon name="send" size={18} /></button>
+              <button type="button" className={`mic-button ${recording ? "active" : ""}`} aria-label={recording ? "Stop recording" : "Record a response"} title={recording ? "Stop recording" : "Record a response"} disabled={busy || !callId || completed} onClick={() => void toggleRecording()}>{activity === "mic" ? <Spinner /> : <Icon name="mic" size={19} />}</button>
+              <button className="send-button" type="submit" disabled={busy || recording || !callId || completed || !message.trim()} aria-label="Send response">{activity === "turn" && history.length > 0 ? <Spinner /> : <Icon name="send" size={18} />}</button>
             </form>
             <div className="composer-hint">{completed ? "This demo call has ended." : recording ? "Recording... tap the mic to send (25 seconds max)" : "Respond as the customer by typing or using your microphone."}</div>
-            <button type="button" className="end-call-button" disabled={busy || recording || (!callId && !completed)} onClick={() => void closeCall()}>{completed ? "Close" : "End call"}</button>
+            <button type="button" className="end-call-button" disabled={busy || recording || (!callId && !completed)} onClick={() => void closeCall()}>{activity === "finish" ? <><Spinner /> Ending call...</> : completed ? "Close" : "End call"}</button>
           </div>
+        </section>
+      </div>}
+      {historyCart && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeHistory(); }}>
+        <section className="call-panel history-panel" role="dialog" aria-modal="true" aria-labelledby="history-title">
+          <div className="panel-header"><div className="panel-title"><span className="panel-icon"><Icon name="phone" size={19} /></span><div><div className="panel-kicker">CALL HISTORY</div><h2 id="history-title">{historyCart.customer_name}</h2><p>Completed simulated calls</p></div></div><button className="icon-button" aria-label="Close call history" onClick={closeHistory}><Icon name="close" /></button></div>
+          {historyLoading ? <div className="history-state" role="status"><Spinner /> Loading call history...</div> : historyError ? <div className="history-state"><div className="notice error" role="alert">{historyError}</div><button className="call-button" onClick={() => void openHistory(historyCart)}>Retry</button></div> : savedCalls.length === 0 ? <div className="history-state">No completed calls for this cart yet.</div> : <>
+            <div className="history-select"><label htmlFor="saved-call">COMPLETED CALLS (MOST RECENT 50)</label><select id="saved-call" value={selectedSavedCall} onChange={(event) => setSelectedSavedCall(event.target.value)}>{savedCalls.map((call) => <option key={call.id} value={call.id}>{new Date(call.completed_at).toLocaleString()}</option>)}</select></div>
+            {savedCall && <><div className="history-summary"><strong>MANAGER SUMMARY</strong>{savedCall.intent_tag ? <IntentBadge tag={savedCall.intent_tag} /> : <span className="history-muted">Intent unavailable</span>}<p>{savedCall.summary || "Summary unavailable."}</p>{savedCall.discount_offered && <p><strong>Saved offer:</strong> {savedCall.discount_offered}</p>}</div>
+              <div className="transcript"><div className="transcript-label">SAVED TRANSCRIPT</div>{savedCall.transcript.length === 0 ? <div className="history-state">No transcript was saved for this call.</div> : savedCall.transcript.map((entry, index) => <div key={index} className={`message-row ${entry.role}`}><span className="message-avatar">{entry.role === "assistant" ? <Icon name="spark" size={15} /> : "YOU"}</span><div><span className="message-author">{entry.role === "assistant" ? "CARTVOICE ASSISTANT" : "CUSTOMER"}</span><div className="bubble">{entry.text}</div></div></div>)}</div></>}
+          </>}
         </section>
       </div>}
     </main>

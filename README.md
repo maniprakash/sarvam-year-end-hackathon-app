@@ -1,7 +1,26 @@
 # CartVoice
 
-CartVoice helps stores reconnect with customers who leave items in their carts.
-It simulates personalized, multilingual recovery calls using Sarvam AI and Supabase.
+**CartVoice** (Open Initiative track) simulates multilingual recovery calls to
+help stores reconnect with customers who leave items in their carts.
+
+**Live demo:** https://sarvam-year-end-hackathon-app.vercel.app/
+
+**2-minute demo video:** To be added on December 29.
+
+**Sarvam stack:** Sarvam 105B, Bulbul, Saaras, Mayura, and Sarvam Prism for
+intent classification. The eight requested language preferences are `en-IN`,
+`ta-IN`, `hi-IN`, `kn-IN`, `te-IN`, `ml-IN`, `as-IN`, and `od-IN`.
+Assamese carts start in English because Assamese is not currently available in
+the configured voice switcher.
+
+### Manual Judge QA Checklist
+
+1. Sign in using the demo access section below.
+2. Filter carts by status and select a regional-language cart.
+3. Start a call and check the Mayura-translated item names; the demo does not
+   make or translate discount offers.
+4. Respond using the microphone or typed input, and switch language if desired.
+5. End the call and check its intent badge, summary, and refreshed KPI cards.
 
 ## Demo access
 

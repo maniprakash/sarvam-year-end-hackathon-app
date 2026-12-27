@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { classifyCallOutcome, generateRecoveryReply, speechToText, textToSpeech, translateText } from "../src/lib/sarvam.ts";
+import { isVoiceLanguage } from "../src/lib/languages.ts";
 
 const originalFetch = globalThis.fetch;
 const originalKey = process.env.SARVAM_API_KEY;
@@ -62,6 +63,16 @@ test("Mayura translates item names and falls back on failures", async () => {
   assert.equal(await translateText("Kurta", "hi-IN"), "कुर्ता");
   globalThis.fetch = async () => Response.json({ error: { message: "Unavailable" } }, { status: 503 });
   assert.equal(await translateText("Kurta", "hi-IN"), "Kurta");
+});
+
+test("Mayura timeouts retain original text and Assamese remains an unsupported voice", async () => {
+  process.env.SARVAM_API_KEY = "test-key";
+  globalThis.fetch = async () => { throw new DOMException("Timed out", "TimeoutError"); };
+  for (const language of ["ta-IN", "kn-IN", "od-IN", "as-IN"]) {
+    assert.equal(await translateText("Kurta", language), "Kurta");
+  }
+  assert.equal(isVoiceLanguage("as-IN"), false);
+  assert.equal(isVoiceLanguage("od-IN"), true);
 });
 
 test("chat rejects malformed structured responses", async () => {

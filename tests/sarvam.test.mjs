@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { generateRecoveryReply, speechToText, textToSpeech, translateText } from "../src/lib/sarvam.ts";
+import { classifyCallOutcome, generateRecoveryReply, speechToText, textToSpeech, translateText } from "../src/lib/sarvam.ts";
 
 const originalFetch = globalThis.fetch;
 const originalKey = process.env.SARVAM_API_KEY;
@@ -70,6 +70,38 @@ test("chat rejects malformed structured responses", async () => {
     choices: [{ message: { content: JSON.stringify({ reply_text: "Hello", outcome: "unknown" }) } }],
   });
   await assert.rejects(generateRecoveryReply(cart, []), /invalid recovery reply/);
+});
+
+test("classifies completed transcripts and handles unavailable or invalid classifications", async () => {
+  process.env.SARVAM_API_KEY = "test-key";
+  const transcript = [{ role: "user", text: "Call me later" }];
+  let requests = 0;
+  globalThis.fetch = async (url, options) => {
+    requests++;
+    assert.equal(options.headers["api-subscription-key"], "test-key");
+    const body = JSON.parse(options.body);
+    if (url.endsWith("/v2/systemone")) {
+      assert.equal(body.model, "sarvam-prism");
+      assert.equal(body.state.language, "ta-IN");
+      assert.equal(body.questions.intent.type, "choice");
+      return Response.json({ answers: { intent: { type: "choice", choice: "Callback Later" } } });
+    }
+    assert.equal(url, "https://api.sarvam.ai/v2/chat/completions");
+    assert.equal(body.model, "sarvam-105b");
+    assert.match(body.messages[0].content, /ta-IN/);
+    return Response.json({ choices: [{ message: { content: JSON.stringify({
+      summary: "The customer requested a callback.",
+    }) } }] });
+  };
+  assert.equal((await classifyCallOutcome([], "ta-IN")).intent_tag, null);
+  assert.equal(requests, 0);
+  assert.deepEqual(await classifyCallOutcome(transcript, "ta-IN"), {
+    intent_tag: "Callback Later", summary: "The customer requested a callback.",
+  });
+  globalThis.fetch = async () => Response.json({ answers: { intent: { type: "choice", choice: "unknown" } } });
+  assert.equal((await classifyCallOutcome(transcript, "ta-IN")).intent_tag, null);
+  globalThis.fetch = async () => Response.json({ error: { message: "Unavailable" } }, { status: 503 });
+  assert.equal((await classifyCallOutcome(transcript, "ta-IN")).intent_tag, null);
 });
 
 test("speech synthesis uses a valid model-specific speaker and returns audio", async () => {

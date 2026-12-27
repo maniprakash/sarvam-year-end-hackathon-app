@@ -17,9 +17,19 @@ globalThis.fetch = async (input, options = {}) => {
   const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
   const headers = new Headers(options.headers);
   if (url.hostname === "api.sarvam.ai") {
-    if (url.pathname === "/v2/chat/completions") {
-      chatRequests++;
+    if (url.pathname === "/v2/systemone") {
       const request = JSON.parse(options.body);
+      if (request.model !== "sarvam-prism" || request.questions.intent.type !== "choice") throw new Error("Invalid classification request");
+      return Response.json({ answers: { intent: { type: "choice", choice: "Callback Later" } } });
+    }
+    if (url.pathname === "/v2/chat/completions") {
+      const request = JSON.parse(options.body);
+      if (request.model === "sarvam-105b") {
+        return Response.json({ choices: [{ message: { content: JSON.stringify({
+          intent_tag: "Callback Later", summary: "The customer requested a callback.",
+        }) } }] });
+      }
+      chatRequests++;
       if (request.max_tokens !== 250) throw new Error("Chat token limit not set");
       if (expectedLanguage && !request.messages[0].content.includes(expectedLanguage)) throw new Error("Wrong chat language");
       const callback = request.messages.at(-1).content === "Call me later";
@@ -74,12 +84,26 @@ globalThis.fetch = async (input, options = {}) => {
       return Response.json({ message: "Not authorized" }, { status: 403 });
     }
     if (url.pathname.endsWith("/abandoned_carts")) return Response.json([cart]);
+    if (url.pathname.endsWith("/rpc/recovery_analytics")) return Response.json({
+      total_value: cart.cart_total,
+      completed_calls: call?.completed_at ? 1 : 0,
+      recovered_count: cart.status === "recovered" ? 1 : 0,
+      recovered_value: cart.status === "recovered" ? cart.cart_total : 0,
+      recovery_rate: cart.status === "recovered" ? 100 : 0,
+      latest_intents: call?.completed_at ? { [cart.id]: call.intent_tag } : {},
+    });
     if (url.pathname.endsWith("/recovery_calls")) {
       if (options.method === "POST") {
+        chatRequests = 0;
         call = { id: callId, cart_id: cart.id, transcript: [], outcome: "called", summary: "", discount_offered: "", turn_count: 0 };
         return Response.json(call);
       }
-      return Response.json(call ? [call] : []);
+      if (options.method === "PATCH") {
+        if (!call || call.completed_at) return Response.json([]);
+        call = { ...call, ...JSON.parse(options.body) };
+      }
+      return Response.json(headers.get("accept")?.includes("application/vnd.pgrst.object")
+        ? call : call ? [call] : []);
     }
     if (url.pathname.endsWith("/rpc/reserve_recovery_turn")) {
       if (!call || call.turn_count >= 8) return Response.json(null);

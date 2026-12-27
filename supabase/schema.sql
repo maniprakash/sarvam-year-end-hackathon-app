@@ -26,6 +26,9 @@ create table if not exists public.recovery_calls (
 
 alter table public.recovery_calls
   add column if not exists turn_count integer not null default 0;
+alter table public.recovery_calls
+  add column if not exists intent_tag text,
+  add column if not exists completed_at timestamptz;
 update public.recovery_calls
 set turn_count = greatest(turn_count, least(8, (
   select count(*)::integer
@@ -66,7 +69,7 @@ revoke update on public.recovery_calls from authenticated;
 revoke insert on public.recovery_calls from authenticated;
 grant select on public.recovery_calls to authenticated;
 grant insert (cart_id, transcript, outcome, summary, discount_offered) on public.recovery_calls to authenticated;
-grant update (transcript, outcome, summary, discount_offered) on public.recovery_calls to authenticated;
+grant update (transcript, outcome, summary, discount_offered, intent_tag, completed_at) on public.recovery_calls to authenticated;
 
 drop policy if exists "read own authorization" on public.authorized_users;
 create policy "read own authorization" on public.authorized_users
@@ -192,6 +195,33 @@ revoke all on function public.save_recovery_turn(uuid, uuid, jsonb, text, text, 
 revoke execute on function public.save_recovery_turn(uuid, uuid, jsonb, text, text, text) from anon;
 grant execute on function public.save_recovery_turn(uuid, uuid, jsonb, text, text, text)
   to authenticated;
+
+create or replace function public.recovery_analytics()
+returns jsonb
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  select jsonb_build_object(
+    'total_value', coalesce((select sum(cart_total) from public.abandoned_carts), 0),
+    'completed_calls', (select count(*) from public.recovery_calls where completed_at is not null),
+    'recovered_count', (select count(*) from public.abandoned_carts where status = 'recovered'),
+    'recovered_value', coalesce((select sum(cart_total) from public.abandoned_carts where status = 'recovered'), 0),
+    'recovery_rate', coalesce((select round(100.0 * count(*) filter (where status = 'recovered') / nullif(count(*), 0), 1) from public.abandoned_carts), 0),
+    'latest_intents', coalesce((
+      select jsonb_object_agg(cart_id::text, intent_tag)
+      from (
+        select distinct on (cart_id) cart_id, intent_tag
+        from public.recovery_calls
+        where completed_at is not null
+        order by cart_id, completed_at desc, id desc
+      ) latest
+    ), '{}'::jsonb)
+  );
+$$;
+revoke all on function public.recovery_analytics() from public, anon;
+grant execute on function public.recovery_analytics() to authenticated;
 
 insert into public.abandoned_carts
   (id, customer_name, phone, preferred_language, items, cart_total, status)

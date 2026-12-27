@@ -45,11 +45,15 @@ test("dashboard API starts a call and persists a recorded callback turn", async 
   const headers = { Authorization: "Bearer authorized-token" };
   assert.equal((await fetch(`${base}/api/carts`)).status, 401);
   assert.equal((await fetch(`${base}/api/call/turn`, { method: "POST" })).status, 401);
+  assert.equal((await fetch(`${base}/api/call/finish`, { method: "POST" })).status, 401);
   assert.equal((await fetch(`${base}/api/carts`, { headers: { Authorization: "Bearer invalid-token" } })).status, 401);
   assert.equal((await fetch(`${base}/api/carts`, { headers: { Authorization: "Bearer unauthorized-token" } })).status, 403);
   const cartResponse = await fetch(`${base}/api/carts`, { headers });
   assert.equal(cartResponse.status, 200);
-  assert.equal((await cartResponse.json()).carts[0].status, "pending");
+  const initialDashboard = await cartResponse.json();
+  assert.equal(initialDashboard.carts[0].status, "pending");
+  assert.equal(initialDashboard.analytics.completed_calls, 0);
+  assert.equal(initialDashboard.analytics.total_value, 999);
 
   const invalid = await fetch(`${base}/api/call/turn`, {
     method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ cartId: "bad", history: [] }),
@@ -118,6 +122,22 @@ test("dashboard API starts a call and persists a recorded callback turn", async 
   assert.equal(finished.turnCount, 8);
   assert.equal(finished.audioBase64, null);
   assert.match(finished.replyText, /धन्यवाद/);
+  assert.equal(finished.intentTag, "Callback Later");
+  assert.equal(finished.managerSummary, "The customer requested a callback.");
+  const dashboard = await (await fetch(`${base}/api/carts`, { headers })).json();
+  assert.equal(dashboard.analytics.completed_calls, 1);
+  assert.equal(dashboard.analytics.latest_intents[cartId], "Callback Later");
+  const finish = await fetch(`${base}/api/call/finish`, {
+    method: "POST", headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ cartId, callId: initial.callId, languageCode: "hi-IN" }),
+  });
+  assert.equal(finish.status, 200, await finish.clone().text());
+  assert.equal((await finish.json()).intentTag, "Callback Later");
+  const afterFinish = await fetch(`${base}/api/call/turn`, {
+    method: "POST", headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ cartId, callId: initial.callId, history: [], userText: "Continue" }),
+  });
+  assert.equal(afterFinish.status, 409);
 
   const unsupported = await fetch(`${base}/api/call/turn`, {
     method: "POST",
@@ -125,4 +145,20 @@ test("dashboard API starts a call and persists a recorded callback turn", async 
     body: JSON.stringify({ cartId, history: [], languageCode: "as-IN" }),
   });
   assert.equal(unsupported.status, 400);
+
+  const newCallResponse = await fetch(`${base}/api/call/turn`, {
+    method: "POST", headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ cartId, history: [], languageCode: "en-IN" }),
+  });
+  assert.equal(newCallResponse.status, 200, await newCallResponse.clone().text());
+  const newCall = await newCallResponse.json();
+  const explicitFinish = await fetch(`${base}/api/call/finish`, {
+    method: "POST", headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ cartId, callId: newCall.callId, languageCode: "en-IN" }),
+  });
+  assert.equal(explicitFinish.status, 200, await explicitFinish.clone().text());
+  assert.deepEqual(await explicitFinish.json(), {
+    intentTag: null, summary: "The customer did not provide a response.",
+  });
+  assert.equal((await (await fetch(`${base}/api/carts`, { headers })).json()).analytics.completed_calls, 1);
 });

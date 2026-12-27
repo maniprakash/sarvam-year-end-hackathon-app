@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { isVoiceLanguage, languageLabel, languages, type VoiceLanguageCode } from "@/lib/languages";
-import type { AbandonedCart, CallOutcome, TranscriptMessage } from "@/lib/types";
+import type { AbandonedCart, CallOutcome, IntentTag, RecoveryAnalytics, TranscriptMessage } from "@/lib/types";
 
 type TurnResult = {
   callId: string;
@@ -16,7 +16,17 @@ type TurnResult = {
   localizedCartSummary?: { original: string; translated: string }[];
   completed: boolean;
   turnCount: number;
+  intentTag?: IntentTag | null;
+  managerSummary?: string;
 };
+
+function IntentBadge({ tag }: { tag: IntentTag }) {
+  const styles: Record<IntentTag, string> = {
+    "High Intent": "high", "Price Sensitive": "price",
+    "Callback Later": "callback", "Not Interested": "not-interested",
+  };
+  return <span className={`intent-badge intent-${styles[tag]}`}>{tag}</span>;
+}
 
 const money = (amount: number) =>
   new Intl.NumberFormat("en-IN", {
@@ -84,6 +94,7 @@ export default function Home() {
       <div className="eyebrow muted"><Icon name="spark" size={16} /> CARTVOICE</div>
       <h1>Welcome back.</h1>
       <p>Sign in with an authorized account to access your workspace.</p>
+      <div className="judge-callout"><strong>Hackathon Judge Access</strong><span>Demo credentials are available in the project README.</span></div>
       <form className="auth-form" onSubmit={(event) => void signIn(event)}>
         <label>Email<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></label>
         <label>Password<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
@@ -97,6 +108,7 @@ export default function Home() {
 
 function Dashboard({ token }: { token: string }) {
   const [carts, setCarts] = useState<AbandonedCart[]>([]);
+  const [analytics, setAnalytics] = useState<RecoveryAnalytics | null>(null);
   const [loadingCarts, setLoadingCarts] = useState(true);
   const [pageError, setPageError] = useState("");
   const [selected, setSelected] = useState<AbandonedCart | null>(null);
@@ -111,6 +123,8 @@ function Dashboard({ token }: { token: string }) {
   const [localizedItems, setLocalizedItems] = useState<{ original: string; translated: string }[]>([]);
   const [completed, setCompleted] = useState(false);
   const [turnCount, setTurnCount] = useState(0);
+  const [intentTag, setIntentTag] = useState<IntentTag | null>(null);
+  const [managerSummary, setManagerSummary] = useState("");
   const sessionRef = useRef(0);
   const requestRef = useRef<AbortController | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -125,20 +139,29 @@ function Dashboard({ token }: { token: string }) {
     streamRef.current = null;
   }, []);
 
+  const loadDashboard = useCallback(async (signal?: AbortSignal): Promise<{ carts: AbandonedCart[]; analytics: RecoveryAnalytics }> => {
+    const response = await fetch("/api/carts", { signal, headers: { Authorization: `Bearer ${token}` } });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Could not load carts.");
+    return result;
+  }, [token]);
+
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/carts", { signal: controller.signal, headers: { Authorization: `Bearer ${token}` } })
-      .then(async (response) => {
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || "Could not load carts.");
-        setCarts(result.carts);
+    loadDashboard(controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) {
+          setCarts(result.carts);
+          setAnalytics(result.analytics);
+          setPageError("");
+        }
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) setPageError(error instanceof Error ? error.message : "Could not load carts.");
       })
       .finally(() => { if (!controller.signal.aborted) setLoadingCarts(false); });
     return () => controller.abort();
-  }, [token]);
+  }, [loadDashboard]);
 
   useEffect(() => {
     transcriptEnd.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -188,9 +211,23 @@ function Dashboard({ token }: { token: string }) {
       setAudio(turn.audioBase64 || "");
       setCompleted(turn.completed);
       setTurnCount(turn.turnCount);
+      if (turn.completed) {
+        setIntentTag(turn.intentTag ?? null);
+        setManagerSummary(turn.managerSummary ?? "");
+      }
       if (turn.localizedCartSummary) setLocalizedItems(turn.localizedCartSummary);
       setMessage("");
       setCarts((current) => current.map((item) => item.id === cart.id ? { ...item, status: turn.outcome } : item));
+      try {
+        const dashboard = await loadDashboard(controller.signal);
+        if (!controller.signal.aborted) {
+          setCarts(dashboard.carts);
+          setAnalytics(dashboard.analytics);
+          setPageError("");
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) setPageError(error instanceof Error ? error.message : "Could not refresh analytics.");
+      }
     } catch (error) {
       if (!controller.signal.aborted && sessionRef.current === session) {
         setCallError(error instanceof Error ? error.message : "Could not complete the call.");
@@ -213,10 +250,42 @@ function Dashboard({ token }: { token: string }) {
     setLocalizedItems([]);
     setCompleted(false);
     setTurnCount(0);
+    setIntentTag(null);
+    setManagerSummary("");
     void sendTurn(cart, [], undefined, {}, session, language);
   }
 
-  function closeCall() {
+  async function closeCall() {
+    if (busy || recording) return;
+    if (callId && selected && !completed) {
+      setBusy(true);
+      setCallError("");
+      try {
+        const response = await fetch("/api/call/finish", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ cartId: selected.id, callId, languageCode: callLanguage }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Could not finish the call.");
+        setIntentTag(result.intentTag);
+        setManagerSummary(result.summary);
+        setCompleted(true);
+        try {
+          const dashboard = await loadDashboard();
+          setCarts(dashboard.carts);
+          setAnalytics(dashboard.analytics);
+          setPageError("");
+        } catch (error) {
+          setPageError(error instanceof Error ? error.message : "Could not refresh analytics.");
+        }
+      } catch (error) {
+        setCallError(error instanceof Error ? error.message : "Could not finish the call.");
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     sessionRef.current++;
     requestRef.current?.abort();
     if (recorderRef.current?.state === "recording") {
@@ -293,10 +362,6 @@ function Dashboard({ token }: { token: string }) {
     }
   }
 
-  const pending = carts.filter((cart) => cart.status === "pending").length;
-  const recovered = carts.filter((cart) => cart.status === "recovered").length;
-  const totalValue = carts.reduce((sum, cart) => sum + Number(cart.cart_total), 0);
-
   async function signOut() {
     if (!supabaseBrowser) return;
     const { error } = await supabaseBrowser.auth.signOut();
@@ -320,10 +385,10 @@ function Dashboard({ token }: { token: string }) {
         </section>
 
         <section className="metrics" aria-label="Cart overview">
-          <div className="metric"><span>TOTAL CARTS</span><strong>{loadingCarts ? "—" : carts.length.toString().padStart(2, "0")}</strong><small>Ready to reconnect</small></div>
-          <div className="metric"><span>AWAITING A CALL</span><strong>{loadingCarts ? "—" : pending.toString().padStart(2, "0")}</strong><small>Opportunities waiting</small></div>
-          <div className="metric"><span>RECOVERED</span><strong>{loadingCarts ? "—" : recovered.toString().padStart(2, "0")}</strong><small>Customer-reported purchases</small></div>
-          <div className="metric"><span>CART VALUE</span><strong>{loadingCarts ? "—" : money(totalValue)}</strong><small>Across all carts</small></div>
+          <div className="metric"><span>TOTAL ABANDONED CART VALUE</span><strong>{analytics ? money(Number(analytics.total_value)) : "—"}</strong><small>Across all carts</small></div>
+          <div className="metric"><span>TOTAL CALLS COMPLETED</span><strong>{analytics ? analytics.completed_calls : "—"}</strong><small>Finished simulated calls</small></div>
+          <div className="metric"><span>CARTS RECOVERED</span><strong>{analytics ? analytics.recovered_count : "—"}</strong><small>{analytics ? money(Number(analytics.recovered_value)) : "—"} customer-reported</small></div>
+          <div className="metric"><span>RECOVERY RATE</span><strong>{analytics ? `${analytics.recovery_rate}%` : "—"}</strong><small>Recovered carts / total carts</small></div>
         </section>
 
         <section className="carts-section">
@@ -340,7 +405,7 @@ function Dashboard({ token }: { token: string }) {
                   <td><span className="language-badge">{languageLabel(cart.preferred_language)}</span></td>
                   <td><div className="item-list">{cart.items.map((item, index) => <span key={`${item.name}-${index}`}>{item.name} <small>× {item.qty}</small></span>)}</div></td>
                   <td className="total">{money(Number(cart.cart_total))}</td>
-                  <td><span className={`status status-${cart.status}`}><i />{cart.status}</span></td>
+                  <td><span className={`status status-${cart.status}`}><i />{cart.status}</span>{analytics?.latest_intents[cart.id] && <div className="cart-intent"><IntentBadge tag={analytics.latest_intents[cart.id]!} /></div>}</td>
                   <td><button className="call-button" onClick={() => startCall(cart)}><Icon name="phone" size={15} /> Start Voice Call <Icon name="arrow" size={14} /></button></td>
                 </tr>)}
               </tbody>
@@ -351,9 +416,9 @@ function Dashboard({ token }: { token: string }) {
         <footer><span>Thoughtful follow-ups, better outcomes.</span><span>BUILT FOR THE SARVAM AI YEAR-END HACKATHON</span></footer>
       </div>
 
-      {selected && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeCall(); }}>
+      {selected && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) void closeCall(); }}>
         <section className="call-panel" role="dialog" aria-modal="true" aria-labelledby="call-title">
-          <div className="panel-header"><div className="panel-title"><span className="panel-icon"><Icon name="phone" size={19} /></span><div><div className="panel-kicker"><span /> SIMULATED CALL</div><h2 id="call-title">{selected.customer_name}</h2><p>{languageLabel(selected.preferred_language)} · {money(Number(selected.cart_total))} cart</p></div></div><button className="icon-button" aria-label="Close call" onClick={closeCall}><Icon name="close" /></button></div>
+          <div className="panel-header"><div className="panel-title"><span className="panel-icon"><Icon name="phone" size={19} /></span><div><div className="panel-kicker"><span /> SIMULATED CALL</div><h2 id="call-title">{selected.customer_name}</h2><p>{languageLabel(selected.preferred_language)} · {money(Number(selected.cart_total))} cart</p></div></div><button className="icon-button" aria-label={completed ? "Close call" : "End call"} disabled={busy || recording} onClick={() => void closeCall()}><Icon name="close" /></button></div>
           <div className="simulation-note"><Icon name="spark" size={16} /><span>This is a simulation. No phone call or payment link is sent.</span></div>
           {!isVoiceLanguage(selected.preferred_language) && <div className="simulation-note" role="status">Assamese voice is unavailable. This call starts in English; choose another supported voice below.</div>}
           <div className="call-language"><label htmlFor="call-language">CALL LANGUAGE</label><select id="call-language" value={callLanguage} disabled={busy || recording || completed} onChange={(event) => {
@@ -371,6 +436,7 @@ function Dashboard({ token }: { token: string }) {
             <div ref={transcriptEnd} />
           </div>
           <div className="panel-bottom">
+            {completed && <div className="call-result"><strong>CALL COMPLETE</strong>{intentTag && <IntentBadge tag={intentTag} />}<p>{managerSummary}</p></div>}
             {audio && <div className="audio-wrap"><span>ASSISTANT VOICE</span><audio key={history.length} controls autoPlay src={`data:audio/mpeg;base64,${audio}`}>Your browser does not support audio playback.</audio></div>}
             {callError && <div className="notice error" role="alert">{callError}{!callId && <button className="retry" onClick={() => void sendTurn(selected, [], undefined, {}, sessionRef.current, callLanguage)}>Retry</button>}</div>}
             <form className="composer" onSubmit={(event) => { event.preventDefault(); const text = message.trim(); if (text && !busy && !recording && !completed) void sendTurn(selected, history, callId, { text }, sessionRef.current, callLanguage); }}>
@@ -378,7 +444,8 @@ function Dashboard({ token }: { token: string }) {
               <button type="button" className={`mic-button ${recording ? "active" : ""}`} aria-label={recording ? "Stop recording" : "Record a response"} title={recording ? "Stop recording" : "Record a response"} disabled={busy || !callId || completed} onClick={() => void toggleRecording()}><Icon name="mic" size={19} /></button>
               <button className="send-button" type="submit" disabled={busy || recording || !callId || completed || !message.trim()} aria-label="Send response"><Icon name="send" size={18} /></button>
             </form>
-            <div className="composer-hint">{completed ? "This demo call has reached its turn limit." : recording ? "Recording... tap the mic to send (25 seconds max)" : "Respond as the customer by typing or using your microphone."}</div>
+            <div className="composer-hint">{completed ? "This demo call has ended." : recording ? "Recording... tap the mic to send (25 seconds max)" : "Respond as the customer by typing or using your microphone."}</div>
+            <button type="button" className="end-call-button" disabled={busy || recording || (!callId && !completed)} onClick={() => void closeCall()}>{completed ? "Close" : "End call"}</button>
           </div>
         </section>
       </div>}

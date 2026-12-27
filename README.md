@@ -1,7 +1,7 @@
 # CartVoice
 
-A simulated multilingual abandoned-cart voice recovery dashboard built with
-Next.js, Supabase, and Sarvam AI for the Sarvam AI Year-End Hackathon.
+CartVoice helps stores reconnect with customers who leave items in their carts.
+It simulates personalized, multilingual recovery calls using Sarvam AI and Supabase.
 
 ## Demo access
 
@@ -23,6 +23,8 @@ Next.js, Supabase, and Sarvam AI for the Sarvam AI Year-End Hackathon.
 - **Call intent and summaries:** Completed calls receive an intent tag and a
   concise English manager summary when available. Intent appears as a colored
   badge on the cart and in the completed call panel.
+- **Call history and filters:** Select a cart to review up to its 50 most
+  recent completed calls and saved transcripts; filter the cart list by status.
 - **Judge-friendly access:** The login page points judges to the demo access
   information above. Access is still restricted to authorized Supabase users.
 
@@ -30,7 +32,11 @@ This is a simulation: it does not place telephone calls, send payment links,
 schedule callbacks, or verify purchases against an order system. A recovered
 status means the customer reported completing the purchase.
 
-## Sarvam AI products
+## Architecture & Sarvam AI Stack
+
+The Next.js App Router dashboard uses TypeScript and Tailwind CSS, with server
+routes connecting to Sarvam AI and Supabase. Supabase stores carts, transcripts,
+and analytics and enforces authentication and row-level security (RLS).
 
 | Product | Model | Role |
 | --- | --- | --- |
@@ -56,6 +62,21 @@ voice switcher because Bulbul v4 and Mayura v1 do not currently support it.
 Assamese carts start in English. If translation fails, the original item name is
 used.
 
+The original eight requested language codes are `en-IN`, `ta-IN`, `hi-IN`,
+`kn-IN`, `te-IN`, `ml-IN`, `as-IN`, and `od-IN`; Assamese is subject to the
+voice limitation above.
+
+## Judge Demo Flow
+
+1. Sign in using the access information above and review the live INR recovery
+   analytics at the top of the dashboard.
+2. Start a call for a Hindi or Tamil cart, or choose another supported regional
+   language in the call panel. Type or record a customer response.
+3. Ask for a callback or say the purchase is complete, then select **End call**
+   to see the summary, intent badge, and updated dashboard.
+4. Select the cart row to review its saved transcript, then try the status
+   filters above the cart list.
+
 ## Analytics and call completion
 
 | Card | Calculation |
@@ -76,6 +97,9 @@ Intent tags are **High Intent**, **Price Sensitive**, **Callback Later**, and
 response, or classification is unavailable, the tag is left unset. A summary
 is generated separately and can also be unavailable. Earlier calls without a
 completion timestamp are not counted as completed.
+Saved transcripts display the text recorded during the call, including any
+translated offer text actually present. The current demo does not make
+discount offers or translate offer text.
 
 ## Local setup
 

@@ -9,7 +9,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-async function sarvamRequest(path: string, body: BodyInit, contentType?: string): Promise<unknown> {
+async function sarvamRequest(path: string, body: BodyInit, contentType?: string, timeoutMs = 60000): Promise<unknown> {
   const key = process.env.SARVAM_API_KEY;
   if (!key) throw new Error("Set SARVAM_API_KEY on the server.");
 
@@ -20,7 +20,7 @@ async function sarvamRequest(path: string, body: BodyInit, contentType?: string)
     method: "POST",
     headers,
     body,
-    signal: AbortSignal.timeout(60000),
+    signal: AbortSignal.timeout(timeoutMs),
     cache: "no-store",
   });
   const data: unknown = await response.json().catch(() => null);
@@ -187,6 +187,7 @@ export async function textToSpeech(text: string, languageCode: string): Promise<
       output_audio_codec: "mp3",
     }),
     "application/json",
+    15000,
   );
   if (!isRecord(data) || !Array.isArray(data.audios) || typeof data.audios[0] !== "string" || !data.audios[0]) {
     throw new Error("Sarvam text-to-speech returned no audio.");
@@ -213,6 +214,7 @@ export async function translateText(
         model: "mayura:v1",
       }),
       "application/json",
+      15000,
     );
     if (!isRecord(data) || typeof data.translated_text !== "string" || !data.translated_text.trim()) {
       throw new Error("Sarvam translation returned no text.");

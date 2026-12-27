@@ -182,7 +182,14 @@ export async function POST(request: Request) {
     const reply = await generateRecoveryReply(
       { ...cart, preferred_language: activeLanguage }, savedHistory, spokenText || undefined, localizedItems,
     );
-    const audioBase64 = await textToSpeech(reply.reply_text, activeLanguage);
+    let audioBase64: string | null = null;
+    let audioWarning: string | null = null;
+    try {
+      audioBase64 = await textToSpeech(reply.reply_text, activeLanguage);
+    } catch (error) {
+      console.error("Speech synthesis unavailable:", error);
+      audioWarning = "Voice audio is unavailable for this reply. You can continue using the transcript.";
+    }
     const transcript: TranscriptMessage[] = [
       ...savedHistory,
       ...(spokenText ? [{ role: "user" as const, text: spokenText }] : []),
@@ -206,6 +213,7 @@ export async function POST(request: Request) {
       replyText: reply.reply_text,
       userText: spokenText,
       audioBase64,
+      audioWarning,
       outcome,
       discountOffered: reply.discount_offered,
       localizedCartSummary: cart.items.map((item, index) => ({

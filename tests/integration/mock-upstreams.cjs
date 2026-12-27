@@ -44,6 +44,10 @@ globalThis.fetch = async (input, options = {}) => {
       const request = JSON.parse(options.body);
       if (expectedLanguage && request.language_code !== expectedLanguage) throw new Error("Wrong synthesis language");
       expectedLanguage = undefined;
+      if (request.language_code === "kn-IN" || request.language_code === "ta-IN" && chatRequests > 2) {
+        return Response.json({ error: { message: "Speech unavailable" } }, { status: 503 });
+      }
+      if (request.language_code === "od-IN") throw new DOMException("Timed out", "TimeoutError");
       return Response.json({ audios: ["d2F2"] });
     }
     if (url.pathname === "/speech-to-text") {
@@ -54,6 +58,8 @@ globalThis.fetch = async (input, options = {}) => {
     if (url.pathname === "/translate") {
       const request = JSON.parse(options.body);
       if (request.model !== "mayura:v1") throw new Error("Wrong translation model");
+      if (request.target_language_code === "kn-IN") return Response.json({ error: { message: "Translation unavailable" } }, { status: 503 });
+      if (request.target_language_code === "od-IN") throw new DOMException("Timed out", "TimeoutError");
       return Response.json({ translated_text: `${request.target_language_code}: ${request.input}` });
     }
     return Response.json({ error: { message: "Unexpected Sarvam endpoint" } }, { status: 500 });

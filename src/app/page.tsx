@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { isVoiceLanguage, languageLabel, languages, type VoiceLanguageCode } from "@/lib/languages";
+import { requestMicrophone } from "@/lib/microphone";
 import type { AbandonedCart, CallOutcome, CartStatus, CompletedCall, IntentTag, RecoveryAnalytics, TranscriptMessage } from "@/lib/types";
 
 function Spinner() {
@@ -22,6 +23,7 @@ type TurnResult = {
   replyText: string;
   userText: string;
   audioBase64: string | null;
+  audioWarning?: string | null;
   outcome: CallOutcome;
   discountOffered: string;
   localizedCartSummary?: { original: string; translated: string }[];
@@ -132,6 +134,7 @@ function Dashboard({ token }: { token: string }) {
   const [history, setHistory] = useState<TranscriptMessage[]>([]);
   const [callId, setCallId] = useState<string>();
   const [audio, setAudio] = useState("");
+  const [audioWarning, setAudioWarning] = useState("");
   const [message, setMessage] = useState("");
   const [callError, setCallError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -189,6 +192,7 @@ function Dashboard({ token }: { token: string }) {
   }, [history, busy]);
 
   useEffect(() => () => {
+    sessionRef.current++;
     requestRef.current?.abort();
     historyRequestRef.current?.abort();
     if (recorderRef.current?.state === "recording") {
@@ -234,6 +238,7 @@ function Dashboard({ token }: { token: string }) {
         { role: "assistant", text: turn.replyText },
       ]);
       setAudio(turn.audioBase64 || "");
+      setAudioWarning(turn.audioWarning || "");
       setCompleted(turn.completed);
       setTurnCount(turn.turnCount);
       if (turn.completed) {
@@ -270,6 +275,7 @@ function Dashboard({ token }: { token: string }) {
     setHistory([]);
     setCallId(undefined);
     setAudio("");
+    setAudioWarning("");
     setMessage("");
     setCallError("");
     const language = isVoiceLanguage(cart.preferred_language) ? cart.preferred_language : "en-IN";
@@ -347,7 +353,7 @@ function Dashboard({ token }: { token: string }) {
     setBusy(true);
     setActivity("mic");
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await requestMicrophone(() => navigator.mediaDevices.getUserMedia({ audio: true }));
       if (sessionRef.current !== session) {
         stream.getTracks().forEach((track) => track.stop());
         return;
@@ -502,6 +508,7 @@ function Dashboard({ token }: { token: string }) {
               setCallLanguage(event.target.value);
               setLocalizedItems([]);
               setAudio("");
+              setAudioWarning("");
             }
           }}>{Object.entries(languages).filter(([, language]) => language.speaker !== null).map(([code, language]) => <option key={code} value={code}>{language.label}{language.nativeName !== language.label ? ` / ${language.nativeName}` : ""}</option>)}</select><small>Applies to your next response · {turnCount}/8 turns used</small></div>
           {localizedItems.length > 0 && <div className="localized-cart"><strong>CART ITEMS</strong>{localizedItems.map((item, index) => <div key={`${item.original}-${index}`}>{item.original}{item.translated !== item.original && <span> · {item.translated}</span>}</div>)}</div>}
@@ -514,6 +521,7 @@ function Dashboard({ token }: { token: string }) {
           <div className="panel-bottom">
             {completed && <div className="call-result"><strong>CALL COMPLETE</strong>{intentTag && <IntentBadge tag={intentTag} />}<p>{managerSummary}</p></div>}
             {audio && <div className="audio-wrap"><span>ASSISTANT VOICE</span><audio key={history.length} controls autoPlay src={`data:audio/mpeg;base64,${audio}`}>Your browser does not support audio playback.</audio></div>}
+            {audioWarning && <div className="notice warning" role="status">{audioWarning}</div>}
             {callError && <div className="notice error" role="alert">{callError}{!callId && <button className="retry" onClick={() => void sendTurn(selected, [], undefined, {}, sessionRef.current, callLanguage)}>Retry</button>}</div>}
             <form className="composer" onSubmit={(event) => { event.preventDefault(); const text = message.trim(); if (text && !busy && !recording && !completed) void sendTurn(selected, history, callId, { text }, sessionRef.current, callLanguage); }}>
               <input aria-label="Type your response" placeholder="Type a response..." value={message} onChange={(event) => setMessage(event.target.value)} disabled={busy || recording || !callId || completed} maxLength={2500} />

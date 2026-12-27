@@ -106,13 +106,21 @@ test("dashboard API starts a call and persists a recorded callback turn", async 
   assert.equal(tooLarge.status, 413);
 
   for (let turn = 3; turn <= 8; turn++) {
+    const languageCode = ({ 3: "kn-IN", 4: "od-IN", 5: "ta-IN" })[turn] ?? "en-IN";
     const next = await fetch(`${base}/api/call/turn`, {
       method: "POST",
       headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify({ cartId, callId: initial.callId, history: [], userText: "Continue", languageCode: "en-IN" }),
+      body: JSON.stringify({ cartId, callId: initial.callId, history: [], userText: "Continue", languageCode }),
     });
     assert.equal(next.status, 200, await next.clone().text());
-    assert.equal((await next.json()).turnCount, turn);
+    const result = await next.json();
+    assert.equal(result.turnCount, turn);
+    if (turn <= 5) {
+      assert.equal(result.audioBase64, null);
+      assert.match(result.audioWarning, /Voice audio is unavailable/);
+      assert.ok(result.replyText);
+      assert.equal(result.localizedCartSummary[0].translated, turn === 5 ? "ta-IN: Kurta" : "Kurta");
+    }
   }
   const wrap = await fetch(`${base}/api/call/turn`, {
     method: "POST",
@@ -136,6 +144,8 @@ test("dashboard API starts a call and persists a recorded callback turn", async 
   assert.equal(calls.length, 1);
   assert.equal(calls[0].intent_tag, "Callback Later");
   assert.equal(calls[0].summary, "The customer requested a callback.");
+  assert.equal(calls[0].outcome, finished.outcome);
+  assert.equal(calls[0].transcript.filter((entry) => entry.text === "Continue").length, 6);
   assert.ok(calls[0].transcript.some((entry) => entry.text === "Call me later"));
   assert.equal(calls[0].transcript.at(-1).text, finished.replyText);
   assert.deepEqual((await (await fetch(`${base}/api/call/history?cartId=10000000-0000-4000-8000-000000000002`, { headers })).json()).calls, []);

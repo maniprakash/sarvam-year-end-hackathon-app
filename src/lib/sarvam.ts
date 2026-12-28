@@ -229,8 +229,9 @@ export async function translateText(
 
 export async function speechToText(audioBlob: Blob, languageCode: string): Promise<string> {
   const form = new FormData();
-  const extension = audioBlob.type.includes("mp4") ? "mp4" : audioBlob.type.includes("ogg") ? "ogg" : "webm";
-  form.append("file", audioBlob, `recording.${extension}`);
+  const mimeType = audioBlob.type.split(";")[0].trim();
+  const extension = mimeType.includes("mp4") ? "mp4" : mimeType.includes("ogg") ? "ogg" : "webm";
+  form.append("file", audioBlob.slice(0, audioBlob.size, mimeType), `recording.${extension}`);
   form.append("model", "saaras:v3");
   form.append("mode", "transcribe");
   form.append("language_code", languageCode);

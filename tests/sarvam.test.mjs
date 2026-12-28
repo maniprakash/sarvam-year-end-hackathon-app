@@ -131,14 +131,24 @@ test("speech synthesis uses a valid model-specific speaker and returns audio", a
 
 test("speech transcription sends an audio file and the requested language", async () => {
   process.env.SARVAM_API_KEY = "test-key";
-  globalThis.fetch = async (url, options) => {
-    assert.equal(url, "https://api.sarvam.ai/speech-to-text");
-    assert.equal(options.body.get("model"), "saaras:v3");
-    assert.equal(options.body.get("language_code"), "ta-IN");
-    assert.equal(options.body.get("file").type, "audio/webm");
-    return Response.json({ transcript: " vanakkam " });
-  };
-  assert.equal(await speechToText(new Blob(["audio"], { type: "audio/webm" }), "ta-IN"), "vanakkam");
+  for (const [inputType, expectedType, extension] of [
+    ["audio/webm", "audio/webm", "webm"],
+    ["audio/webm;codecs=opus", "audio/webm", "webm"],
+    ["audio/ogg;codecs=opus", "audio/ogg", "ogg"],
+    ["audio/mp4;codecs=mp4a.40.2", "audio/mp4", "mp4"],
+  ]) {
+    globalThis.fetch = async (url, options) => {
+      assert.equal(url, "https://api.sarvam.ai/speech-to-text");
+      assert.equal(options.body.get("model"), "saaras:v3");
+      assert.equal(options.body.get("language_code"), "ta-IN");
+      const file = options.body.get("file");
+      assert.equal(file.type, expectedType);
+      assert.equal(file.name, `recording.${extension}`);
+      assert.equal(await file.text(), "audio");
+      return Response.json({ transcript: " vanakkam " });
+    };
+    assert.equal(await speechToText(new Blob(["audio"], { type: inputType }), "ta-IN"), "vanakkam");
+  }
 });
 
 test("speech synthesis rejects audio larger than the response limit", async () => {

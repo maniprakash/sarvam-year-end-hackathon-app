@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1240" viewBox="0 0 1400 1240" role="img" aria-labelledby="title description">
+  <title id="title">CartVoice technical flowcharts</title>
+  <desc id="description">Three flowcharts show authenticated dashboard access, simulated call processing with fallback paths, and call completion with analytics refresh.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M1 1 L9 5 L1 9" fill="none" stroke="#71877a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <style>
+      .title { font: 700 27px Arial, sans-serif; fill: #214f40; }
+      .heading { font: 700 20px Arial, sans-serif; fill: #214f40; }
+      .label { font: 700 16px Arial, sans-serif; fill: #214f40; }
+      .detail { font: 14px Arial, sans-serif; fill: #52665a; }
+      .note { font: 13px Arial, sans-serif; fill: #677f70; }
+      .box { fill: #fff; stroke: #dbe8da; stroke-width: 2; }
+      .flow { fill: none; stroke: #71877a; stroke-width: 2; marker-end: url(#arrow); }
+    </style>
+  </defs>
+  <rect width="1400" height="1240" rx="24" fill="#f7f9f4"/>
+  <text x="50" y="52" class="title">CartVoice technical flows</text>
+
+  <text x="50" y="102" class="heading">1. Authentication and dashboard access</text>
+  <rect x="50" y="125" width="280" height="100" rx="14" class="box"/>
+  <text x="70" y="158" class="label">Browser sign-in</text>
+  <text x="70" y="184" class="detail">Supabase email and password</text>
+  <text x="70" y="206" class="detail">Session provides an access token</text>
+  <rect x="390" y="125" width="280" height="100" rx="14" class="box"/>
+  <text x="410" y="158" class="label">Next.js API authorization</text>
+  <text x="410" y="184" class="detail">Validate token with Supabase Auth</text>
+  <text x="410" y="206" class="detail">Reject anonymous or invalid users</text>
+  <rect x="730" y="125" width="280" height="100" rx="14" class="box"/>
+  <text x="750" y="158" class="label">Allowlist and RLS</text>
+  <text x="750" y="184" class="detail">Check authorized_users</text>
+  <text x="750" y="206" class="detail">Database policies remain in force</text>
+  <rect x="1070" y="125" width="280" height="100" rx="14" class="box"/>
+  <text x="1090" y="158" class="label">Dashboard data</text>
+  <text x="1090" y="184" class="detail">Carts and recovery analytics</text>
+  <text x="1090" y="206" class="detail">Read using authenticated client</text>
+  <path class="flow" d="M338 175 H380"/><path class="flow" d="M678 175 H720"/><path class="flow" d="M1018 175 H1060"/>
+  <text x="50" y="254" class="note">Invalid sessions return 401; users not in the allowlist receive 403. Access-check errors return 503.</text>
+
+  <text x="50" y="320" class="heading">2. Simulated call turn</text>
+  <rect x="50" y="345" width="250" height="116" rx="14" class="box"/>
+  <text x="70" y="378" class="label">POST /api/call/turn</text>
+  <text x="70" y="404" class="detail">Validate request and authorize</text>
+  <text x="70" y="427" class="detail">Rate limit: 10 per minute</text>
+  <text x="70" y="450" class="detail">Reserve a turn atomically</text>
+  <rect x="350" y="345" width="250" height="116" rx="14" class="box"/>
+  <text x="370" y="378" class="label">Customer input</text>
+  <text x="370" y="404" class="detail">Typed text skips transcription</text>
+  <text x="370" y="427" class="detail">Audio: Saaras saaras:v3</text>
+  <text x="370" y="450" class="detail">POST /speech-to-text</text>
+  <rect x="650" y="345" width="250" height="116" rx="14" class="box"/>
+  <text x="670" y="378" class="label">Translate item names</text>
+  <text x="670" y="404" class="detail">Mayura mayura:v1</text>
+  <text x="670" y="427" class="detail">POST /translate</text>
+  <text x="670" y="450" class="detail">Failure: use original names</text>
+  <rect x="950" y="345" width="400" height="116" rx="14" class="box"/>
+  <text x="970" y="378" class="label">Generate reply</text>
+  <text x="970" y="404" class="detail">sarvam-105b-conversations</text>
+  <text x="970" y="427" class="detail">POST /v2/chat/completions, max_tokens: 250</text>
+  <text x="970" y="450" class="detail">Uses stored transcript and selected language</text>
+  <path class="flow" d="M308 403 H340"/><path class="flow" d="M608 403 H640"/><path class="flow" d="M908 403 H940"/>
+  <rect x="950" y="525" width="400" height="100" rx="14" class="box"/>
+  <text x="970" y="558" class="label">Synthesize speech</text>
+  <text x="970" y="584" class="detail">Bulbul bulbul:v4-flash, POST /text-to-speech</text>
+  <text x="970" y="607" class="detail">Failure: preserve text and show inline notice</text>
+  <rect x="500" y="525" width="350" height="100" rx="14" class="box"/>
+  <text x="520" y="558" class="label">Persist turn and outcome</text>
+  <text x="520" y="584" class="detail">save_recovery_turn updates transcript</text>
+  <text x="520" y="607" class="detail">and cart status in one transaction</text>
+  <rect x="50" y="525" width="350" height="100" rx="14" class="box"/>
+  <text x="70" y="558" class="label">Update dashboard</text>
+  <text x="70" y="584" class="detail">Display reply, optional audio and warning</text>
+  <text x="70" y="607" class="detail">Refresh carts and analytics</text>
+  <path class="flow" d="M1150 469 V515"/><path class="flow" d="M940 575 H860"/><path class="flow" d="M490 575 H410"/>
+  <text x="50" y="657" class="note">Failed reserved turns count toward the limit. The request after eight turns returns a text-only wrap-up.</text>
+
+  <text x="50" y="725" class="heading">3. Completion, intent and analytics</text>
+  <rect x="50" y="750" width="280" height="110" rx="14" class="box"/>
+  <text x="70" y="783" class="label">End call</text>
+  <text x="70" y="809" class="detail">Explicit finish or cap wrap-up</text>
+  <text x="70" y="832" class="detail">finishCall reads saved transcript</text>
+  <rect x="390" y="750" width="280" height="110" rx="14" class="box"/>
+  <text x="410" y="783" class="label">Classify and summarize</text>
+  <text x="410" y="809" class="detail">Prism: POST /v2/systemone</text>
+  <text x="410" y="832" class="detail">105B: English manager summary</text>
+  <rect x="730" y="750" width="280" height="110" rx="14" class="box"/>
+  <text x="750" y="783" class="label">Save completion</text>
+  <text x="750" y="809" class="detail">intent_tag, summary, completed_at</text>
+  <text x="750" y="832" class="detail">Repeated completion reuses result</text>
+  <rect x="1070" y="750" width="280" height="110" rx="14" class="box"/>
+  <text x="1090" y="783" class="label">Refresh KPIs</text>
+  <text x="1090" y="809" class="detail">recovery_analytics via Supabase</text>
+  <text x="1090" y="832" class="detail">RLS applies to database reads</text>
+  <path class="flow" d="M338 805 H380"/><path class="flow" d="M678 805 H720"/><path class="flow" d="M1018 805 H1060"/>
+  <text x="50" y="896" class="note">No customer response, unclear intent, or classification failure leaves the intent unset; summary fallback is independent.</text>
+
+  <rect x="50" y="950" width="1300" height="225" rx="14" fill="#eaf3e8"/>
+  <text x="75" y="988" class="heading">Implementation notes</text>
+  <text x="75" y="1021" class="detail">API routes: src/app/api/call/turn, src/app/api/call/finish, src/app/api/carts and src/app/api/call/history</text>
+  <text x="75" y="1051" class="detail">Sarvam API helpers: src/lib/sarvam.ts. Requests use the server-side SARVAM_API_KEY subscription header.</text>
+  <text x="75" y="1081" class="detail">Data: public.abandoned_carts, public.recovery_calls and public.authorized_users in supabase/schema.sql.</text>
+  <text x="75" y="1111" class="detail">Recording: 25-second browser limit; audio over 3 MiB is rejected. Calls are simulated, not telephone calls.</text>
+  <text x="75" y="1141" class="detail">Assamese carts start in English; Assamese is not in the voice switcher. Recovered status is customer-reported.</text>
+</svg>

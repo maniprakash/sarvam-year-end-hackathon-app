@@ -104,7 +104,8 @@ export async function generateRecoveryReply(
   };
 }
 
-export async function classifyCallOutcome(
+// Classify intent with Sarvam Prism; Sarvam 105B separately summarizes the call.
+export async function classifySarvamCallOutcome(
   transcript: TranscriptMessage[],
   preferredLanguage: string,
 ): Promise<{ intent_tag: IntentTag | null; summary: string }> {

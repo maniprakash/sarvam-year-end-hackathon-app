@@ -5,7 +5,9 @@ help stores reconnect with customers who leave items in their carts.
 
 **Live demo:** https://sarvam-year-end-hackathon-app.vercel.app/
 
-**2-minute demo video:** To be added on December 29.
+## Demo Video
+
+**2-minute walkthrough:** Link to be added on December 29.
 
 **Sarvam stack:** Sarvam 105B, Bulbul, Saaras, Mayura, and Sarvam Prism for
 intent classification. The eight requested language preferences are `en-IN`,
@@ -57,20 +59,51 @@ The Next.js App Router dashboard uses TypeScript and Tailwind CSS, with server
 routes connecting to Sarvam AI and Supabase. Supabase stores carts, transcripts,
 and analytics and enforces authentication and row-level security (RLS).
 
-| Product | Model | Role |
-| --- | --- | --- |
-| Saaras | `saaras:v3` | Transcribes recorded customer speech. |
-| Sarvam Chat | `sarvam-105b-conversations` | Generates concise call replies and outcomes. |
-| Bulbul | `bulbul:v4-flash` | Converts replies to speech. |
-| Mayura | `mayura:v1` | Translates cart item names. |
-| Sarvam Prism / Decisions API | `sarvam-prism` | Classifies completed-call intent. |
+### Architecture Diagram
 
-Sarvam Chat also uses `sarvam-105b` to generate the English manager summary.
+![CartVoice architecture: Next.js dashboard and API connecting to Sarvam AI and Supabase](docs/cartvoice-architecture.svg)
+
+### Technical Flowcharts
+
+![Technical flowcharts covering authentication, simulated call turns, completion, and analytics](docs/cartvoice-technical-flows.svg)
+
+The flowcharts show the request paths and their main safeguards. Refer to
+[`src/lib/sarvam.ts`](src/lib/sarvam.ts) for API payloads and
+[`supabase/schema.sql`](supabase/schema.sql) for database functions and policies.
+
+### Sarvam AI Products Used
+
+| Product | Model | Endpoint | Purpose and implementation |
+| --- | --- | --- | --- |
+| Saaras | `saaras:v3` | `POST /speech-to-text` | Transcribes audio via `speechToText` in `src/lib/sarvam.ts`, called by `src/app/api/call/turn/route.ts`. |
+| Sarvam 105B | `sarvam-105b-conversations` | `POST /v2/chat/completions` | Generates call replies via `generateRecoveryReply` in `src/lib/sarvam.ts`, called by `src/app/api/call/turn/route.ts`. |
+| Bulbul | `bulbul:v4-flash` | `POST /text-to-speech` | Synthesizes speech via `textToSpeech` in `src/lib/sarvam.ts`, called by `src/app/api/call/turn/route.ts`. |
+| Mayura / Sarvam Translate | `mayura:v1` | `POST /translate` | Translates cart items via `translateText` in `src/lib/sarvam.ts`, called by `src/app/api/call/turn/route.ts`. |
+| Sarvam Prism / Decisions API | `sarvam-prism` | `POST /v2/systemone` | Classifies customer intent via `classifySarvamCallOutcome` in `src/lib/sarvam.ts`, called by `src/lib/finish-call.ts`. |
+| Sarvam 105B | `sarvam-105b` | `POST /v2/chat/completions` | Generates the manager summary in `classifySarvamCallOutcome` in `src/lib/sarvam.ts`. |
+
+Both `src/app/api/call/finish/route.ts` (explicit end) and
+`src/app/api/call/turn/route.ts` (turn-cap wrap-up) call `finishCall` in
+`src/lib/finish-call.ts`, which classifies the saved transcript and stores the
+intent and summary. Prism assigns an intent category; the app does not generate
+a separate sentiment score.
 Sarvam currently marks Saaras v3 as legacy. Customer and cart data and recorded
 audio are sent to Sarvam when needed for these features.
 
+### Architecture Flow
+
+1. Select an abandoned cart from the dashboard.
+2. Mayura translates item names for the selected language; a typed response
+   skips speech recognition, while a recorded response is transcribed by Saaras.
+3. Sarvam 105B generates a reply; Bulbul synthesizes audio when available.
+4. On completion, Sarvam Prism classifies intent and Sarvam 105B summarizes the
+   saved transcript.
+5. Supabase stores the call and cart outcome; the dashboard refreshes its KPIs.
+
 ## Languages
 
+The configuration contains 12 language codes: 11 available in the call
+switcher (English plus 10 Indian languages) and Assamese as a cart preference.
 The call switcher supports English (`en-IN`), Tamil (`ta-IN`), Hindi (`hi-IN`),
 Kannada (`kn-IN`), Telugu (`te-IN`), Malayalam (`ml-IN`), Odia (`od-IN`),
 Bengali (`bn-IN`), Gujarati (`gu-IN`), Marathi (`mr-IN`), and Punjabi

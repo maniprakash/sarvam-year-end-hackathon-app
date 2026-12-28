@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { classifyCallOutcome } from "./sarvam";
+import { classifySarvamCallOutcome } from "./sarvam";
 import type { IntentTag, TranscriptMessage } from "./types";
 
 export async function finishCall(
@@ -18,7 +18,7 @@ export async function finishCall(
   if (call.completed_at) return { intentTag: call.intent_tag, summary: call.summary };
 
   const transcript: TranscriptMessage[] = call.transcript;
-  const classification = await classifyCallOutcome(transcript, language);
+  const classification = await classifySarvamCallOutcome(transcript, language);
   const { data: updated, error: updateError } = await supabase.from("recovery_calls")
     .update({
       intent_tag: classification.intent_tag,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { classifyCallOutcome, generateRecoveryReply, speechToText, textToSpeech, translateText } from "../src/lib/sarvam.ts";
+import { classifySarvamCallOutcome, generateRecoveryReply, speechToText, textToSpeech, translateText } from "../src/lib/sarvam.ts";
 import { isVoiceLanguage } from "../src/lib/languages.ts";
 
 const originalFetch = globalThis.fetch;
@@ -104,15 +104,15 @@ test("classifies completed transcripts and handles unavailable or invalid classi
       summary: "The customer requested a callback.",
     }) } }] });
   };
-  assert.equal((await classifyCallOutcome([], "ta-IN")).intent_tag, null);
+  assert.equal((await classifySarvamCallOutcome([], "ta-IN")).intent_tag, null);
   assert.equal(requests, 0);
-  assert.deepEqual(await classifyCallOutcome(transcript, "ta-IN"), {
+  assert.deepEqual(await classifySarvamCallOutcome(transcript, "ta-IN"), {
     intent_tag: "Callback Later", summary: "The customer requested a callback.",
   });
   globalThis.fetch = async () => Response.json({ answers: { intent: { type: "choice", choice: "unknown" } } });
-  assert.equal((await classifyCallOutcome(transcript, "ta-IN")).intent_tag, null);
+  assert.equal((await classifySarvamCallOutcome(transcript, "ta-IN")).intent_tag, null);
   globalThis.fetch = async () => Response.json({ error: { message: "Unavailable" } }, { status: 503 });
-  assert.equal((await classifyCallOutcome(transcript, "ta-IN")).intent_tag, null);
+  assert.equal((await classifySarvamCallOutcome(transcript, "ta-IN")).intent_tag, null);
 });
 
 test("speech synthesis uses a valid model-specific speaker and returns audio", async () => {

@@ -7,9 +7,9 @@ help stores reconnect with customers who leave items in their carts.
 
 ## Demo Video
 
-[Watch the CartVoice demo on YouTube](https://www.youtube.com/watch?v=_v-KYjCgecQ)
+[Watch the CartVoice demo on YouTube](https://www.youtube.com/watch?v=fuXX0ctTqRc)
 
-[![Watch the CartVoice demo video](https://img.youtube.com/vi/_v-KYjCgecQ/hqdefault.jpg)](https://www.youtube.com/watch?v=_v-KYjCgecQ)
+[![Watch the CartVoice demo video](https://img.youtube.com/vi/fuXX0ctTqRc/hqdefault.jpg)](https://www.youtube.com/watch?v=fuXX0ctTqRc)
 
 The demo showcases the live browser-based call simulator across three Indian
 languages (10 Indian languages supported overall), powered by Sarvam AI

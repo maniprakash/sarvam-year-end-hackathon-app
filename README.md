@@ -16,10 +16,9 @@ languages (10 Indian languages supported overall), powered by Sarvam AI
 (Mayura, Saaras, Sarvam 105B, and Bulbul), Next.js on Vercel, and Supabase.
 
 - 0:00 — Dashboard & ₹ Recovery KPIs
-- 0:14 — Tamil Voice Call (Callback Later)
-- 1:29 — Telugu Recovered Cart (High Intent + Live KPI Update)
-- 2:22 — Kannada Voice Call (Callback Later)
-- 3:18 — Supabase Persistence Check
+- 0:00 Tamil Call — Karthik ([00:19])
+- 1:16 Kannada Call — Anusha Rao ([01:16])
+- 2:34 Malayalam Call — Meera Nair ([02:34])
 
 **Sarvam stack:** Sarvam 105B, Bulbul, Saaras, Mayura, and Sarvam Prism for
 intent classification. The eight requested language preferences are `en-IN`,

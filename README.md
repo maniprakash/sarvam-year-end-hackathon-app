@@ -7,7 +7,19 @@ help stores reconnect with customers who leave items in their carts.
 
 ## Demo Video
 
-**2-minute walkthrough:** Link to be added on December 29.
+[Watch the CartVoice demo on YouTube](https://www.youtube.com/watch?v=_v-KYjCgecQ)
+
+[![Watch the CartVoice demo video](https://img.youtube.com/vi/_v-KYjCgecQ/hqdefault.jpg)](https://www.youtube.com/watch?v=_v-KYjCgecQ)
+
+The demo showcases the live browser-based call simulator across three Indian
+languages (10 Indian languages supported overall), powered by Sarvam AI
+(Mayura, Saaras, Sarvam 105B, and Bulbul), Next.js on Vercel, and Supabase.
+
+- 0:00 — Dashboard & ₹ Recovery KPIs
+- 0:14 — Tamil Voice Call (Callback Later)
+- 1:29 — Telugu Recovered Cart (High Intent + Live KPI Update)
+- 2:22 — Kannada Voice Call (Callback Later)
+- 3:18 — Supabase Persistence Check
 
 **Sarvam stack:** Sarvam 105B, Bulbul, Saaras, Mayura, and Sarvam Prism for
 intent classification. The eight requested language preferences are `en-IN`,
